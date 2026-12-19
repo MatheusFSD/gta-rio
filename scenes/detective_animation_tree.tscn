@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="AnimationNodeStateMachine" path="res://assets/animations/detective_tree.tres" id="1_graph"]
+
+[node name="AnimationTree" type="AnimationTree"]
+active = false
+callback_mode_process = 2
+tree_root = ExtResource("1_graph")
