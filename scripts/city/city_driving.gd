@@ -9,6 +9,7 @@ extends Node3D
 const CityCar = preload("res://scripts/city/city_car.gd")
 const ENTER_REACH := 1.6        # metres from the car's side to get in
 const RUN_OVER_SPEED := 4.5     # m/s: faster than this a car kills whoever it hits
+const DERRUBA_SPEED := 2.2      # m/s: acima disto (e abaixo do outro) o carro derruba
 const SHOVE_SPEED := .25        # m/s: faster than this a car pushes whoever it overlaps
 const CRASH_DROP := 5.0         # m/s of speed lost in one frame = a crash
 const FREEZE_BELOW := 2.0       # m/s: a car off screen only freezes once it has nearly stopped
@@ -179,7 +180,7 @@ func update(dt: float, throttle: float, steer: float, handbrake: bool, frozen: b
 		sim.player.sprinting = false
 	if not frozen: _hit_people()
 
-## A moving car through a body: fast, it kills (gore like a shotgun at point blank); slow, it shoves.
+## A moving car through a body: fast, it kills and the body flies with its speed; medium, it knocks down; slow, it shoves.
 ## Parked cars are skipped outright, which is nearly all of them nearly always.
 func _hit_people() -> void:
 	var movers: Array[Dictionary] = []
@@ -194,12 +195,16 @@ func _hit_people() -> void:
 				if not body.alive or body.get("dormant", false): continue
 				if ((body.p as Vector2) - (foot.c as Vector2)).length_squared() > foot.reach2 or not sim.in_car(foot, body.p, .32): continue
 				if fast:
-					if body.has("civilian"): sim.kill_civilian(body, heading, "shotgun")
-					else: sim.kill(body, heading, "shotgun")
+					sim.impulso_carro = minf(foot.speed * .8, 13.0)
+					if body.has("civilian"): sim.kill_civilian(body, heading, "car")
+					else: sim.kill(body, heading, "car")
 					ran_over.emit(body.p)
 				else:
+					if foot.speed > DERRUBA_SPEED and sim._de_pe(body): sim.derrubar(body, heading, foot.speed + 1.0, "car")
 					body.p = sim.nearest_free(body.p)
 		# Him on foot in front of a car that is not his.
 		if not sim.player.get("in_car", false) and sim.player.alive and sim.in_car(foot, sim.player.p, .32):
-			if fast and foot.speed > 9.0: sim.die(heading, "shotgun")
+			if fast and foot.speed > 9.0:
+				sim.impulso_carro = minf(foot.speed * .8, 13.0)
+				sim.die(heading, "car")
 			sim.player.p = sim.nearest_free(sim.player.p)

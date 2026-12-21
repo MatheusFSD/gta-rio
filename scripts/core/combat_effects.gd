@@ -3,11 +3,29 @@ extends Node3D
 const Admin = preload("res://scripts/core/admin.gd")
 ## Bounded, presentation-only effects. The simulation supplies exact hit endpoints.
 const MAX_BITS := 240
-## Blood stays until the retry: every stain is one instance of a few blots, so the floor of a whole
-## night fits. Past the limit, the oldest in that blot's sheet goes.
-const STAIN_SHEETS := 3
-const STAINS_PER_SHEET := 2000
-const MAX_STAINS := STAIN_SHEETS*STAINS_PER_SHEET
+## Sangue por shader, trazido do "Fall Guys Round 6": gotas em voo (gota_sangue) e manchas (mancha_sangue), cada
+## conjunto numa MultiMesh (um desenho só). A gota anda por raios contra a colisão real (mapa, edificações, carros):
+## no chão vira mancha deitada na inclinação dele, na parede escorre uma mancha em pé, e a poça da morte se espalha.
+## As manchas ficam até o jogo recomeçar; passando do limite, a mais velha dá o lugar.
+const SHADER_GOTA := preload("res://shaders/gota_sangue.gdshader")
+const SHADER_MANCHA := preload("res://shaders/mancha_sangue.gdshader")
+const MAX_GOTAS := 320
+const MAX_MANCHAS := 4500
+const GOTA_GRAVIDADE := 11.5  # m/s²: um pouco acima da real, o sangue pesa
+const GOTA_VIDA := 2.2        # s
+const ESCALA_MANCHA := 3.4    # no shader a borda média fica a 0,3 da escala do quad
+const RECORTE_GOTA := .4      # a manchinha de uma gota é quase redonda; a poça (1) tem a borda toda recortada
+const BORDA_MAX := 1.3        # até onde a borda recortada chega, em raios da poça
+const POCA_NASCE := .25       # fração do tamanho com que a poça começa a abrir
+const DEGRAU := .06           # m: diferença de altura que a poça não atravessa (meio-fio, beira de laje)
+const MANCHA_ALTURA := .022   # m acima do chão (a pintura da rua fica a 0,016)
+const PAREDE_ALTURA := 1.0    # m acima do chão do herói: vista de cima, a edificação se recolhe até 1,1 m
+const MASCARA_CHAO := 1 << 9            # o mapa
+const MASCARA_TUDO := 1 | (1 << 9)      # mapa, edificações e carros
+const BLOOD := [Color("8a0814"),Color("a10a18")]   # a poça e a mancha do soco
+const BLOOD_WET := Color("940c18")                 # a manchinha de cada gota e o arrasto
+## Impulso (m/s) que cada arma dá no corpo mole de quem ela mata; o do carro vem com o evento (a velocidade dele).
+const RAGDOLL_IMPULSO := {"fists":2.0,"katana":3.0,"pistol":3.0,"smg":3.0,"shotgun":7.0,"rifle":6.0}
 const MAX_TRACES := 180
 const KNOCKBACK_WEAPONS := ["shotgun","rifle"]
 const KNOCKBACK_REACH := .8   # metres the body is thrown back along the shot
@@ -20,12 +38,6 @@ const KICK_MAX := .45
 const KICK_RETURN := 16.0     # per second
 const KICK_DEPTH := .79       # a metre of depth is this much of a metre on screen, from this camera
 const HERO_SHAKE := .6        # his shots shake less than they did: the push says it now
-## Blood by what was hit: pool, splash, droplets light and dark, scattered drops. What lives in a
-## casca bleeds ink, blue-black (docs/narrativa.md, 4.3).
-const BLOOD := {
-	"human":[Color("651e2c"),Color("8d2638"),Color("a52d40"),Color("692030"),Color("89273a")],
-	"inquilino":[Color("0e0e1a"),Color("1a1a2e"),Color("23233a"),Color("0e0e1a"),Color("17172a")],
-	"proprietario":[Color("0e0e1a"),Color("1a1a2e"),Color("23233a"),Color("0e0e1a"),Color("17172a")]}
 ## The casca rule's leftovers: the tenant of a torn casca, a snuffed shadow-flame, a ripped bag.
 const DUST := {
 	"unravel":[Color("0e0e1a"),Color("2a1050"),Color("3b3b4a")],
@@ -51,9 +63,12 @@ var holes: MultiMesh
 var cracks: MultiMesh
 var hole_total := 0
 var crack_total := 0
-var stain_sheets: Array[MultiMesh] = []
-var sheet_used: Array[int] = []
-var stain_total := 0
+var y_heroi := 0.0   # o chão do protagonista (city.gd)
+var gotas: Array[Dictionary] = []   # {p: Vector3, v: Vector3, age, tam}
+var folha_gotas: MultiMesh
+var folha_manchas: MultiMesh
+var mat_manchas: ShaderMaterial
+var manchas_usadas := 0
 var growing: Array[Dictionary] = []     # pools still spreading
 var traces: Array[Dictionary] = []
 var fountains: Array[Dictionary] = []   # cut ends that keep spurting for a moment
@@ -67,19 +82,15 @@ var trail_material := StandardMaterial3D.new()
 var camera: Camera3D
 var shake := 0.0
 var shake_clock := 0.0
+const MAPA := AABB(Vector3(-500,-60,-500),Vector3(5000,700,4000))   # as folhas cobrem a ilha toda
 var kick := Vector2.ZERO
 var simulation
-## The level's solids for the flying bits and the stains, bucketed in SOLID_CELL-metre squares so
-## each bit only tests the few around it: a double kill throws ninety bits, and testing each against
-## every solid of a night (sixty from the frigorífico on) every frame cost a third of a frame.
-const SOLID_CELL := 2.0
-var solid_layout: Dictionary = {}   # the layout the buckets were built for
-var solid_rects: Array[Rect2] = []
-var solid_tops := PackedFloat32Array()
-var solid_cells := {}               # Vector2i -> Array of indices into solid_rects
+var raio := PhysicsRayQueryParameters3D.new()   # um só, reaproveitado por todas as gotas
+## A câmera em terceira pessoa está perto e olha de lado: o empurrão gira com ela (rumo, rad) e o tremor encolhe.
+var rumo := 0.0
+var tremor := 1.0
 
-## Altura do chão num ponto da planta (o mapa V3 tem relevo): a cidade passa a altura do chão do herói; nos mapas
-## planos fica vazia e tudo segue nas alturas de sempre.
+## Altura do chão num ponto da planta (o mapa tem relevo): a cidade passa o raio contra o mapa.
 var chao := Callable()
 func y_chao(p: Vector2) -> float:
 	return float(chao.call(p)) if chao.is_valid() else 0.0
@@ -98,12 +109,12 @@ func setup(view: Camera3D,sim) -> void:
 	mesh.mesh = trail_mesh
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh)
-	var stain_material := StandardMaterial3D.new()
-	stain_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	stain_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	stain_material.vertex_color_use_as_albedo = true
-	stain_material.vertex_color_is_srgb = true
-	for i in STAIN_SHEETS: _add_stain_sheet(stain_material)
+	var plano := PlaneMesh.new()
+	plano.size = Vector2.ONE
+	folha_manchas = _folha_sangue(plano,SHADER_MANCHA,MAX_MANCHAS,true)
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	folha_gotas = _folha_sangue(quad,SHADER_GOTA,MAX_GOTAS,false)
 	holes = _mark_sheet(_hole_mesh(),MAX_HOLES,false)
 	cracks = _mark_sheet(_crack_mesh(),MAX_CRACKS,true)
 
@@ -124,7 +135,7 @@ func _mark_sheet(mesh: ArrayMesh,count: int,see_through: bool) -> MultiMesh:
 	node.multimesh = sheet
 	node.material_override = mark_material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.custom_aabb = AABB(Vector3(-200,-1,-200),Vector3(400,8,400))
+	node.custom_aabb = MAPA
 	add_child(node)
 	return sheet
 
@@ -209,33 +220,24 @@ func _crack(event: Dictionary) -> void:
 	for i in 6:
 		_add_bit(at+direction*.08,direction*rng.randf_range(.6,1.8)+Vector3(rng.randf_range(-.8,.8),rng.randf_range(.4,1.6),rng.randf_range(-.8,.8)),SHARDS[i%SHARDS.size()],Vector3(.05,.012,.04),4.0)
 
-func _add_stain_sheet(stain_material: StandardMaterial3D) -> void:
-	## One irregular blot, drawn with its own size, turn and colour for every stain.
-	var ring := PackedVector3Array()
-	for i in 12:
-		var edge := Vector2.from_angle(TAU*i/12)*rng.randf_range(.75,1.2)
-		ring.append(Vector3(edge.x,0,edge.y))
-	var fan := PackedVector3Array()
-	for i in 12: fan.append_array([Vector3.ZERO,ring[i],ring[(i+1)%12]])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = fan
-	var blot := ArrayMesh.new()
-	blot.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	var sheet := MultiMesh.new()
-	sheet.transform_format = MultiMesh.TRANSFORM_3D
-	sheet.use_colors = true
-	sheet.mesh = blot
-	sheet.instance_count = STAINS_PER_SHEET
-	sheet.visible_instance_count = 0
+func _folha_sangue(malha: Mesh,shader: Shader,quantas: int,cores: bool) -> MultiMesh:
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	if cores: mat_manchas = mat
+	var folha := MultiMesh.new()
+	folha.transform_format = MultiMesh.TRANSFORM_3D
+	folha.use_colors = cores
+	folha.use_custom_data = true
+	folha.mesh = malha
+	folha.instance_count = quantas
+	folha.visible_instance_count = 0
 	var node := MultiMeshInstance3D.new()
-	node.multimesh = sheet
-	node.material_override = stain_material
+	node.multimesh = folha
+	node.material_override = mat
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.custom_aabb = AABB(Vector3(-200,-1,-200),Vector3(400,2,400))
+	node.custom_aabb = MAPA
 	add_child(node)
-	stain_sheets.append(sheet)
-	sheet_used.append(0)
+	return folha
 
 func material(color: Color) -> StandardMaterial3D:
 	var key := color.to_html()
@@ -249,13 +251,14 @@ func material(color: Color) -> StandardMaterial3D:
 
 func clear() -> void:
 	for entry in bits: entry.node.queue_free()
-	for sheet in stain_sheets: sheet.visible_instance_count = 0
+	gotas.clear()
+	if folha_gotas: folha_gotas.visible_instance_count = 0
+	if folha_manchas: folha_manchas.visible_instance_count = 0
+	manchas_usadas = 0
 	if holes: holes.visible_instance_count = 0
 	if cracks: cracks.visible_instance_count = 0
 	hole_total = 0
 	crack_total = 0
-	sheet_used.fill(0)
-	stain_total = 0
 	growing.clear()
 	bits.clear()
 	traces.clear()
@@ -309,19 +312,34 @@ func consume(events: Array[Dictionary],actors: Array[Node3D],guests: Array[Node3
 				for i in 10:
 					_add_bit(p+Vector3(rng.randf_range(-.2,.2),rng.randf_range(-.3,.5),rng.randf_range(-.2,.2)),
 						Vector3(rng.randf_range(-1.2,1.2),rng.randf_range(1.0,3.2),rng.randf_range(-1.2,1.2)),colors[i%colors.size()],Vector3.ONE*rng.randf_range(.04,.1),.9)
+			"knockdown":
+				# Soco (ou esbarrão de carro) que derruba: sangue do nariz e da boca, respingo curto.
+				var vitima := _visual(event,actors,guests)
+				var z := vitima.position.y if vitima else y_chao(event.p)
+				var d := Vector3(event.direction.x,0,event.direction.y)
+				for i in 7:
+					_gota(Vector3(event.p.x,z+1.55,event.p.y),d*rng.randf_range(1.5,3.6)+Vector3(rng.randf_range(-1.2,1.2),rng.randf_range(1.0,2.6),rng.randf_range(-1.2,1.2)),rng.randf_range(.04,.075))
+				_stain((event.p as Vector2)+(event.direction as Vector2)*.45,.18,BLOOD[1],.35,z,true)
+				if vitima and event.get("weapon","") == "fists": vitima.levar_soco(actors[0],event.direction,1.0)
+				shake = minf(.8,shake+.3)
+				_push((event.direction as Vector2)*KICK_KILL)
+			"hurt":
+				# O tiro que fere sem matar: o corpo sente onde pegou e espirra.
+				var heroi: Node3D = actors[0]
+				var d := Vector3(event.direction.x,0,event.direction.y)
+				var peito := heroi.position+Vector3(0,1.25,0)
+				heroi.levar_golpe(peito-d*.15,d,.7)
+				for i in 6: _gota(peito,d*rng.randf_range(.8,2.6)+Vector3(rng.randf_range(-1,1),rng.randf_range(.6,2.2),rng.randf_range(-1,1)),rng.randf_range(.035,.07))
 			"blood":
-				_blood(event.p,event.direction,BLOOD.get(event.get("kind","human"),BLOOD.human))
-				var victim := int(event.get("victim",-1))
-				var guest := int(event.get("guest",-1))   # a party guest (Simulation.civilians)
-				var body: Node3D = null
-				if victim >= 0 and victim < actors.size(): body = actors[victim]
-				elif guest >= 0 and guest < guests.size(): body = guests[guest]
-				if event.get("gore_allowed",false) and body:
-					var region: String = event.get("gore","")   # rolled by the simulation: it is a rule
+				var body := _visual(event,actors,guests)
+				_blood(event.p,event.direction,body.position.y if body else y_chao(event.p))
+				if body:
+					var region: String = event.get("gore","") if event.get("gore_allowed",false) else ""   # sorteado pela simulação: é uma regra
 					if region == "half": cut_in_half(body,event.direction)
-					elif not region.is_empty(): dismember(body,region,event.direction)
-					if region != "half" and not event.player and event.get("weapon","") in KNOCKBACK_WEAPONS:
-						knock_back(body,event.p,event.direction)
+					else:
+						if not region.is_empty(): dismember(body,region,event.direction)
+						_ragdoll(body,event,actors[0])
+						if event.get("weapon","") in KNOCKBACK_WEAPONS: _arrasto(event.p,event.direction,body.position.y)
 				shake = minf(.8,shake+(.65 if event.player else .24))
 				_push((event.direction as Vector2)*(KICK_DEATH if event.player else KICK_KILL))
 	events.clear()
@@ -329,17 +347,36 @@ func consume(events: Array[Dictionary],actors: Array[Node3D],guests: Array[Node3
 func _push(along: Vector2) -> void:
 	kick = (kick+along).limit_length(KICK_MAX)
 
-func knock_back(visual: Node3D,p: Vector2,direction: Vector2) -> void:
-	## Heavy guns throw the body back along the shot (never through a wall), smearing blood on
-	## the floor where it slides.
+## De quem é o evento: um ator (victim: 0 o protagonista, 1.. as gangues) ou um pedestre (guest).
+func _visual(event: Dictionary,actors: Array[Node3D],guests: Array[Node3D]) -> Node3D:
+	var victim := int(event.get("victim",-1))
+	var guest := int(event.get("guest",-1))
+	if victim >= 0 and victim < actors.size(): return actors[victim]
+	if guest >= 0 and guest < guests.size(): return guests[guest]
+	return null
+
+func _ragdoll(visual: Node3D,event: Dictionary,heroi: Node3D) -> void:
+	## Solta o corpo de quem morreu com a velocidade que ele tinha e o impulso do golpe, e a pancada onde ela pegou.
+	var arma := String(event.get("weapon",""))
+	var d: Vector2 = (event.get("direction",Vector2.ZERO) as Vector2).normalized()
+	var v: Vector2 = event.get("vel",Vector2.ZERO)
+	var forca := float(event.get("impulso",RAGDOLL_IMPULSO.get(arma,2.5)))
+	visual.soltar_ragdoll(Vector3(v.x,0,v.y),Vector3(d.x,.35,d.y)*forca)
+	if d == Vector2.ZERO: return
+	if arma == "fists": visual.levar_soco(heroi,d,1.0)
+	else:
+		var alto := .7 if arma == "car" else (1.55 if event.get("gore","") == "head" else 1.2)
+		visual.levar_golpe(visual.position+Vector3(0,alto,0)-Vector3(d.x,0,d.y)*.15,Vector3(d.x,0,d.y),1.0)
+
+func _arrasto(p: Vector2,direction: Vector2,z: float) -> void:
+	## Tiro pesado: o sangue riscado no chão para onde o corpo foi jogado (nunca através de uma parede).
 	var heading := direction.normalized()
 	var reach := KNOCKBACK_REACH
 	var t: float = simulation.wall_hit(p,p+heading*reach,.25,true) if simulation else INF
 	if t != INF: reach *= t
-	visual.knock_back(heading,reach)
-	for i in 6:
-		var along := reach*(i+.5)/6.0
-		_stain(p+heading*along+heading.orthogonal()*rng.randf_range(-.08,.08),rng.randf_range(.07,.12),Color("842637"))
+	for i in 7:
+		var along := reach*(i+.5)/7.0
+		_stain(p+heading*along+heading.orthogonal()*rng.randf_range(-.08,.08),rng.randf_range(.08,.13),BLOOD_WET,0.0,z)
 
 func dismember(visual: Node3D,region: String,direction: Vector2) -> void:
 	var fragments: Array[MeshInstance3D] = visual.detach_part(region)
@@ -350,12 +387,15 @@ func dismember(visual: Node3D,region: String,direction: Vector2) -> void:
 		p += fragment.position
 		_make_room()
 		add_child(fragment)
+		fragment.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var velocity := impulse*gore_rng.randf_range(1.6,3.7)+Vector3(gore_rng.randf_range(-1.6,1.6),gore_rng.randf_range(2.2,4.8),gore_rng.randf_range(-1.6,1.6))
-		bits.append({"node":fragment,"v":velocity,"age":0.0,"life":12.0,"landed":false,"blood":false,"size":Vector3.ONE,"gib":true,"spin":Vector3(gore_rng.randf_range(-6,6),gore_rng.randf_range(-6,6),gore_rng.randf_range(-6,6))})
+		bits.append({"node":fragment,"v":velocity,"age":0.0,"life":INF,"landed":false,"size":Vector3.ONE,"gib":true,"keep":true,"trail":.5,"spin":Vector3(gore_rng.randf_range(-6,6),gore_rng.randf_range(-6,6),gore_rng.randf_range(-6,6))})
 	p /= fragments.size()
-	for i in (12 if region == "head" else 7):
+	for i in (14 if region == "head" else 8):
 		var velocity := impulse*gore_rng.randf_range(1,3)+Vector3(gore_rng.randf_range(-2,2),gore_rng.randf_range(1,3.8),gore_rng.randf_range(-2,2))
-		_add_bit(p,velocity,Color("a92e40") if i%2 else Color("651e2c"),Vector3.ONE*gore_rng.randf_range(.06,.14),1.5,true)
+		_gota(p,velocity,gore_rng.randf_range(.045,.1))
+	# O toco jorra por um instante.
+	if not visual.body_parts.wounds.is_empty(): fountains.append({"node":visual.body_parts.wounds[-1],"up":true,"time":.8,"clock":0.0})
 
 func cut_in_half(visual: Node3D,direction: Vector2) -> void:
 	## The top half is thrown along the shot, tumbling backwards over the cut, while the legs
@@ -366,28 +406,31 @@ func cut_in_half(visual: Node3D,direction: Vector2) -> void:
 	var impulse := Vector3(direction.x,0,direction.y)
 	_make_room()
 	add_child(upper)
+	upper.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var velocity := impulse*gore_rng.randf_range(2.2,3.4)+Vector3(0,gore_rng.randf_range(2.6,3.6),0)
 	# A half is a corpse: it stays on the floor until restart instead of fading like a gib.
-	bits.append({"node":upper,"v":velocity,"age":0.0,"life":INF,"landed":false,"blood":false,"size":Vector3.ONE,"gib":true,"keep":true,"lie_axis":Vector3.UP,
+	bits.append({"node":upper,"v":velocity,"age":0.0,"life":INF,"landed":false,"size":Vector3.ONE,"gib":true,"keep":true,"trail":.8,"lie_axis":Vector3.UP,
 		"tumble":Vector3.UP.cross(impulse).normalized()*gore_rng.randf_range(6.5,9.0),"spin":Vector3.ZERO})
 	var waist: Vector3 = (cut.stump as Node3D).global_position
 	for i in 26:
 		var spray := impulse*gore_rng.randf_range(.5,2.6)+Vector3(gore_rng.randf_range(-2,2),gore_rng.randf_range(1.5,4.5),gore_rng.randf_range(-2,2))
-		_add_bit(waist,spray,Color("a92e40") if i%2 else Color("651e2c"),Vector3.ONE*gore_rng.randf_range(.06,.15),1.5,true)
+		_gota(waist,spray,gore_rng.randf_range(.045,.105))
 	for i in 6:
 		var flung := impulse*gore_rng.randf_range(.8,2.4)+Vector3(gore_rng.randf_range(-1.4,1.4),gore_rng.randf_range(1.4,3.2),gore_rng.randf_range(-1.4,1.4))
-		_add_bit(waist,flung,Color("c25a6a") if i%2 else Color("8c2f45"),Vector3(gore_rng.randf_range(.07,.12),.06,gore_rng.randf_range(.12,.24)),12.0)
+		_add_bit(waist,flung,Color("b04a5c") if i%2 else Color("7a2338"),Vector3(gore_rng.randf_range(.07,.12),.06,gore_rng.randf_range(.12,.24)),30.0)
 	fountains.append({"node":cut.stump,"up":true,"time":1.3,"clock":0.0})
 	fountains.append({"node":upper.get_node("Cut"),"up":false,"time":.9,"clock":0.0})
 
 func _make_room() -> void:
-	## Frees the oldest bit to stay under MAX_BITS, never a body half.
+	## Frees the oldest bit to stay under MAX_BITS; body parts go last.
 	if bits.size() < MAX_BITS: return
 	for i in bits.size():
 		if not bits[i].get("keep",false):
 			bits[i].node.queue_free()
 			bits.remove_at(i)
 			return
+	bits[0].node.queue_free()   # só restam pedaços de corpo: sai o mais antigo
+	bits.remove_at(0)
 
 func _trace(event: Dictionary,actors: Array[Node3D]) -> void:
 	var yc := 1.15+y_chao(event.origin)
@@ -409,7 +452,7 @@ func _trace(event: Dictionary,actors: Array[Node3D]) -> void:
 	if traces.size() >= MAX_TRACES: traces.pop_front()
 	traces.append({"a":a,"b":b,"age":0.0,"life":.09,"color":Color("ffe5a5") if event.team == "player" else Color("ffb478")})
 
-func _add_bit(p: Vector3,velocity: Vector3,color: Color,size: Vector3,life: float,blood := false) -> void:
+func _add_bit(p: Vector3,velocity: Vector3,color: Color,size: Vector3,life: float) -> void:
 	_make_room()
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = unit_box
@@ -419,35 +462,107 @@ func _add_bit(p: Vector3,velocity: Vector3,color: Color,size: Vector3,life: floa
 	mesh.rotation = Vector3(rng.randf()*PI,rng.randf()*PI,rng.randf()*PI)
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh)
-	bits.append({"node":mesh,"v":velocity,"age":0.0,"life":life,"landed":false,"blood":blood,"size":size})
+	bits.append({"node":mesh,"v":velocity,"age":0.0,"life":life,"landed":false,"size":size})
 
-func _stain(p: Vector2,radius: float,color: Color,grow := .0) -> void:
-	_bucket_solids()
-	for index in solid_cells.get(_solid_cell(p),[]):
-		if solid_rects[index].has_point(p): return
-	var index := stain_total%STAIN_SHEETS
-	var sheet := stain_sheets[index]
-	var slot := sheet_used[index]%STAINS_PER_SHEET
-	sheet_used[index] += 1
-	sheet.visible_instance_count = mini(sheet_used[index],STAINS_PER_SHEET)
-	sheet.set_instance_color(slot,color)
-	var turn := Basis(Vector3.UP,rng.randf()*TAU)
-	var at := Vector3(p.x,.105+float(stain_total%24)*.0005+y_chao(p),p.y)
-	stain_total += 1
-	sheet.set_instance_transform(slot,Transform3D(turn.scaled(Vector3(radius,1,radius)*(.2 if grow > 0 else 1.0)),at))
-	if grow > 0: growing.append({"sheet":sheet,"slot":slot,"turn":turn,"at":at,"radius":radius,"age":0.0,"grow":grow})
+## O primeiro obstáculo entre a e b (vazio: caminho livre). A gota e os pedaços andam por aqui.
+func _raio(a: Vector3,b: Vector3,mascara: int) -> Dictionary:
+	raio.from = a
+	raio.to = b
+	raio.collision_mask = mascara
+	return get_world_3d().direct_space_state.intersect_ray(raio)
 
-func _blood(p: Vector2,direction: Vector2,colors: Array = BLOOD.human) -> void:
-	_stain(p,.58,colors[0],.65)
-	_stain(p+direction*.2,.30,colors[1],.4)
-	for i in 13:
+## O chão sob p, vindo de y (até 0,6 m acima, 8 m abaixo): {position, normal}, ou vazio.
+func _solo(p: Vector2,y: float,mascara := MASCARA_CHAO) -> Dictionary:
+	return _raio(Vector3(p.x,y+.6,p.y),Vector3(p.x,y-8.0,p.y),mascara)
+
+func _caber(p: Vector2,y: float,alcance: float) -> Vector3:
+	## Poça perto de um degrau (meio-fio, beira de laje): chega para o lado até caber, e encolhe se não couber, em vez
+	## de boiar no ar. Devolve (x, y, alcance).
+	var solo := _solo(p,y)
+	if solo.is_empty(): return Vector3(p.x,p.y,alcance)
+	var n: Vector3 = solo.normal
+	var y0: float = solo.position.y
+	for axis in 2:
+		var livre := [alcance,alcance]
+		for k in 2:
+			var passo := Vector2.ZERO
+			passo[axis] = -1.0 if k == 0 else 1.0
+			for i in range(1,7):
+				var d := alcance*2.0*i/6.0
+				var q := passo*d
+				var aqui := _solo(p+q,y)
+				var plano := y0-(n.x*q.x+n.z*q.y)/maxf(n.y,.2)   # a altura se o chão seguisse reto
+				if aqui.is_empty() or absf(aqui.position.y-plano) > DEGRAU:
+					livre[k] = alcance*2.0*(i-1)/6.0
+					break
+				livre[k] = d
+		alcance = minf(alcance,(livre[0]+livre[1])/2.0)
+		p[axis] += maxf(0.0,alcance-livre[0])-maxf(0.0,alcance-livre[1])
+	return Vector3(p.x,p.y,maxf(alcance,.12))
+
+func _stain(p: Vector2,radius: float,color: Color,grow := .0,y := 0.0,respingo := false) -> void:
+	## Mancha no chão sob p (y: a altura de onde o sangue vem). radius = raio médio da borda (m); grow > 0 = poça que se
+	## espalha nesse tempo (s); respingo = gotinhas-satélite em volta.
+	if grow > 0:
+		var cabe := _caber(p,y,radius*BORDA_MAX)
+		p = Vector2(cabe.x,cabe.y)
+		respingo = respingo and cabe.z > radius*BORDA_MAX*.9
+		radius = cabe.z/BORDA_MAX
+	var solo := _solo(p,y)
+	if not solo.is_empty(): _mancha(solo.position,solo.normal,radius,color,grow,respingo)
+
+func _mancha(at: Vector3,normal: Vector3,radius: float,color: Color,grow := 0.0,respingo := false) -> void:
+	var slot := manchas_usadas%MAX_MANCHAS
+	manchas_usadas += 1
+	folha_manchas.visible_instance_count = mini(manchas_usadas,MAX_MANCHAS)
+	folha_manchas.set_instance_color(slot,color)
+	folha_manchas.set_instance_custom_data(slot,Color(rng.randf()*100.0,1.0 if respingo else 0.0,1.0 if grow > 0 else RECORTE_GOTA,0.0))
+	var turn := Basis(Quaternion(Vector3.UP,normal) if normal.y > -.99 else Quaternion(Vector3.RIGHT,PI))*Basis(Vector3.UP,rng.randf()*TAU)
+	at += normal*(MANCHA_ALTURA+float(manchas_usadas%24)*.0005)
+	var escala := radius*ESCALA_MANCHA
+	folha_manchas.set_instance_transform(slot,Transform3D(turn.scaled_local(Vector3(escala,1,escala)*(POCA_NASCE if grow > 0 else 1.0)),at))
+	if grow > 0: growing.append({"slot":slot,"turn":turn,"at":at,"escala":escala,"age":0.0,"grow":grow})
+
+func _gota(p: Vector3,v: Vector3,tam: float) -> void:
+	## Uma gota de sangue em voo (tam = escala no shader; o raio visto é ~0,72 dela).
+	if gotas.size() >= MAX_GOTAS: gotas.pop_front()
+	gotas.append({"p":p,"v":v,"age":0.0,"tam":tam})
+
+func _passo_gotas(dt: float) -> void:
+	for i in range(gotas.size()-1,-1,-1):
+		var g := gotas[i]
+		g.age += dt
+		if g.age >= GOTA_VIDA:
+			gotas.remove_at(i); continue
+		g.v.y -= GOTA_GRAVIDADE*dt
+		var antes: Vector3 = g.p
+		var depois: Vector3 = antes+g.v*dt
+		var bate := _raio(antes,depois,MASCARA_TUDO)
+		if not bate.is_empty():
+			var n: Vector3 = bate.normal
+			if n.dot(g.v) > 0.0: n = -n
+			# No carro não fica mancha (ele anda e ela ficaria no ar); na parede, só até onde ela não se recolhe.
+			var parede := n.y < .5
+			if not bate.collider is VehicleBody3D and (not parede or bate.position.y < y_heroi+PAREDE_ALTURA):
+				_mancha(bate.position,n,g.tam*rng.randf_range(.7,1.1),BLOOD_WET)
+			gotas.remove_at(i); continue
+		g.p = depois
+	for i in gotas.size():
+		var g := gotas[i]
+		var v: Vector3 = g.v
+		folha_gotas.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3.ONE*g.tam),g.p))
+		folha_gotas.set_instance_custom_data(i,Color(v.x,v.y,v.z,g.age/GOTA_VIDA))
+	folha_gotas.visible_instance_count = gotas.size()
+
+func _blood(p: Vector2,direction: Vector2,z: float) -> void:
+	_stain(p,.62,BLOOD[0],.9,z,true)
+	for i in 14:
 		var sideways := Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(.3,2.1)
 		var velocity := direction*rng.randf_range(1.1,3.5)+sideways
-		_add_bit(Vector3(p.x,1.05+y_chao(p),p.y),Vector3(velocity.x,rng.randf_range(1,3.3),velocity.y),colors[2] if i%3 else colors[3],Vector3.ONE*rng.randf_range(.055,.115),1.4,true)
-	for i in 6:
-		var offset := direction*rng.randf_range(.35,1.35)+Vector2.from_angle(rng.randf()*TAU)*.35
-		# Scatter must not paint through a wall on the opposite side of a room.
-		if simulation.can_see(p,p+offset): _stain(p+offset,rng.randf_range(.045,.15),colors[4])
+		_gota(Vector3(p.x,z+1.05,p.y),Vector3(velocity.x,rng.randf_range(1,3.3),velocity.y),rng.randf_range(.045,.085))
+	for i in 7:
+		var offset := direction*rng.randf_range(.35,1.45)+Vector2.from_angle(rng.randf()*TAU)*.35
+		if simulation.can_see(p,p+offset): _stain(p+offset,rng.randf_range(.045,.15),BLOOD_WET,0.0,z)
 
 func _slash(event: Dictionary) -> void:
 	## The katana's cut drawn as a flat, stepped arc of light at chest height, sweeping the way the
@@ -476,7 +591,7 @@ func _slash(event: Dictionary) -> void:
 		var quad := [Vector2.from_angle(a0)*inner,Vector2.from_angle(a0)*outer,Vector2.from_angle(a1)*outer,Vector2.from_angle(a1)*inner]
 		for k in [0,1,2,0,2,3]:
 			mesh.surface_set_color(color)
-			mesh.surface_add_vertex(Vector3(quad[k].x,1.05,quad[k].y))
+			mesh.surface_add_vertex(Vector3(quad[k].x,1.15,quad[k].y))
 	mesh.surface_end()
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
@@ -502,32 +617,31 @@ func update(dt: float,paused := false) -> void:
 		if bit.age >= bit.life:
 			bit.node.queue_free(); bits.remove_at(i); continue
 		if bit.landed:
-			bit.node.scale = bit.size*minf(1,(bit.life-bit.age)*3)
+			if bit.life != INF: bit.node.scale = bit.size*minf(1,(bit.life-bit.age)*3)
 			continue
 		bit.v.y -= 9.8*dt
 		var before: Vector3 = bit.node.position
 		var after: Vector3 = before+bit.v*dt
-		var ground := .12+y_chao(Vector2(before.x,before.z))
 		if bit.has("tumble"): bit.node.rotate(bit.tumble.normalized(),dt*bit.tumble.length())
+		var base := .01   # do centro do pedaço ao chão
 		if bit.get("gib",false):
 			bit.node.rotate_x(dt*bit.spin.x)
 			bit.node.rotate_y(dt*bit.spin.y)
 			bit.node.rotate_z(dt*bit.spin.z)
 			var box: AABB = Transform3D(bit.node.basis,Vector3.ZERO)*bit.node.get_aabb()
-			ground = .11-box.position.y+y_chao(Vector2(before.x,before.z))
-		for index in _solids_near(before,after):
-			if minf(before.y,after.y) > solid_tops[index]: continue
-			var t := LapaSimulation.segment_box(Vector2(before.x,before.z),Vector2(after.x,after.z),solid_rects[index])
-			if t != INF:
-				after.x = before.x; after.z = before.z
-				bit.v.x *= -.2; bit.v.z *= -.2
-				break
-		if after.y <= ground:
-			after.y = ground
-			if bit.blood:
-				_stain(Vector2(after.x,after.z),rng.randf_range(.04,.10),Color("842637"))
-				bit.node.queue_free(); bits.remove_at(i); continue
-			elif absf(bit.v.y) > .8:
+			base = -box.position.y
+			# Pedaço voando deixa um rastro de gotas.
+			bit.trail -= dt
+			if bit.trail > 0 and rng.randf() < .5: _gota(after,bit.v*.2+Vector3(0,.5,0),.05)
+		# De lado: parede ou carro devolve um pouco. Embaixo: o chão (ou uma laje) sob ele.
+		var lado := _raio(before,Vector3(after.x,before.y,after.z),MASCARA_TUDO)
+		if not lado.is_empty() and lado.normal.y < .5:
+			after.x = before.x; after.z = before.z
+			bit.v.x *= -.2; bit.v.z *= -.2
+		var solo := _raio(Vector3(after.x,maxf(before.y,after.y)+.3,after.z),Vector3(after.x,after.y-base-.02,after.z),MASCARA_TUDO)
+		if not solo.is_empty():
+			after.y = solo.position.y+base
+			if absf(bit.v.y) > .8:
 				bit.v.y *= -.22; bit.v.x *= .6; bit.v.z *= .6
 			else:
 				bit.landed = true
@@ -535,16 +649,19 @@ func update(dt: float,paused := false) -> void:
 					# A severed limb should settle along the floor, not balance upright.
 					_lay_flat(bit.node,bit.get("lie_axis",Vector3.ZERO))
 					var resting_box: AABB = Transform3D(bit.node.basis,Vector3.ZERO)*bit.node.get_aabb()
-					after.y = .11-resting_box.position.y+y_chao(Vector2(after.x,after.z))
+					after.y = solo.position.y-resting_box.position.y
 				else: bit.node.rotation = Vector3(0,bit.node.rotation.y,0)
+		elif after.y < -40.0:
+			bit.node.queue_free(); bits.remove_at(i); continue
 		bit.node.position = after
 		if not bit.landed and not bit.get("gib",false): bit.node.rotate_x(dt*9); bit.node.rotate_z(dt*7)
 	_spurt(dt)
+	_passo_gotas(dt)
 	for i in range(growing.size()-1,-1,-1):
 		var pool := growing[i]
 		pool.age += dt
-		var spread := lerpf(.2,1.0,clampf(pool.age/pool.grow,0,1))
-		pool.sheet.set_instance_transform(pool.slot,Transform3D(pool.turn.scaled(Vector3(pool.radius,1,pool.radius)*spread),pool.at))
+		var spread := lerpf(POCA_NASCE,1.0,clampf(pool.age/pool.grow,0,1))
+		folha_manchas.set_instance_transform(pool.slot,Transform3D(pool.turn.scaled_local(Vector3(pool.escala,1,pool.escala)*spread),pool.at))
 		if pool.age >= pool.grow: growing.remove_at(i)
 	for i in range(traces.size()-1,-1,-1):
 		traces[i].age += dt
@@ -556,44 +673,9 @@ func update(dt: float,paused := false) -> void:
 	if kick.length_squared() < .00001: kick = Vector2.ZERO
 	if camera:
 		var shaken := shake*Admin.shake()   # the admin panel's camera shake
-		camera.h_offset = sin(shake_clock*113)*shaken*.28+kick.x
-		camera.v_offset = cos(shake_clock*139)*shaken*.20-kick.y*KICK_DEPTH
-
-func _solid_cell(p: Vector2) -> Vector2i:
-	return Vector2i(floori(p.x/SOLID_CELL),floori(p.y/SOLID_CELL))
-
-## Built again only when the night changes.
-func _bucket_solids() -> void:
-	if is_same(solid_layout,simulation.layout): return
-	solid_layout = simulation.layout
-	solid_rects.clear()
-	solid_tops.clear()
-	solid_cells.clear()
-	for entry in simulation.layout.solids:
-		var r := LapaSimulation.solid_box(entry)   # a turned solid ("yaw") bounces bits off its bounding box
-		var index := solid_rects.size()
-		solid_rects.append(r)
-		solid_tops.append(float(entry.h))
-		var low := _solid_cell(r.position)
-		var high := _solid_cell(r.end)
-		for x in range(low.x,high.x+1):
-			for z in range(low.y,high.y+1):
-				var key := Vector2i(x,z)
-				if not solid_cells.has(key): solid_cells[key] = []
-				solid_cells[key].append(index)
-
-## The solids a bit moving from a to b could meet: those of the cells its step crosses.
-func _solids_near(a: Vector3,b: Vector3) -> Array:
-	_bucket_solids()
-	var low := _solid_cell(Vector2(minf(a.x,b.x),minf(a.z,b.z)))
-	var high := _solid_cell(Vector2(maxf(a.x,b.x),maxf(a.z,b.z)))
-	if low == high: return solid_cells.get(low,[])
-	var found := []
-	for x in range(low.x,high.x+1):
-		for z in range(low.y,high.y+1):
-			for index in solid_cells.get(Vector2i(x,z),[]):
-				if not index in found: found.append(index)
-	return found
+		var k := kick.rotated(rumo)*tremor   # no referencial da câmera (rumo 0: vista de cima, norte para cima)
+		camera.h_offset = sin(shake_clock*113)*shaken*.28*tremor+k.x
+		camera.v_offset = cos(shake_clock*139)*shaken*.20*tremor-k.y*KICK_DEPTH
 
 func _spurt(dt: float) -> void:
 	## Cut ends pump blood in short beats, weakening until they stop.
@@ -606,10 +688,11 @@ func _spurt(dt: float) -> void:
 		if spring.clock > 0: continue
 		spring.clock = .045
 		var source: Node3D = spring.node
+		if not source.is_visible_in_tree(): continue
 		var out := Vector3.UP if spring.up else source.global_basis*Vector3.DOWN
 		var strength := clampf(spring.time,.3,1.0)
 		var velocity := out*gore_rng.randf_range(1.2,2.6)*strength+Vector3(gore_rng.randf_range(-.6,.6),gore_rng.randf_range(0,.8),gore_rng.randf_range(-.6,.6))
-		_add_bit(source.global_position,velocity,Color("a92e40") if gore_rng.randf() < .6 else Color("651e2c"),Vector3.ONE*gore_rng.randf_range(.04,.09),1.2,true)
+		_gota(source.global_position,velocity,gore_rng.randf_range(.04,.07))
 
 func _lay_flat(node: MeshInstance3D,axis := Vector3.ZERO) -> void:
 	## Turns the piece's long axis (or the given local axis, a half's spine) level with the floor.

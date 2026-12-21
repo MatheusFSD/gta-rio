@@ -188,6 +188,9 @@ func hear(event: Dictionary) -> void:
 	elif event.type == "strike":
 		if event.hit: play(CUT)
 		else: play(WHOOSH,1.0,WHOOSH_VARY)
+	elif event.type == "punch":
+		if event.hit: play(FLESH,1.25,VARY,-5.0)
+		else: play(WHOOSH,1.25,WHOOSH_VARY,-6.0)
 	elif event.type == "blood" and event.gore_allowed and event.weapon != "katana": play(FLESH)
 	elif event.type == "clue": play(CLUE,1.0,0.0,CLUE_DB)
 	elif event.type == "proprietor_phase": play(PHASE_IN,OTHER_RATE,VARY,OTHER_DB)

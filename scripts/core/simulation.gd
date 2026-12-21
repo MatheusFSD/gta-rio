@@ -316,6 +316,7 @@ static func gore_variant(weapon: String,roll_rng: RandomNumberGenerator) -> Stri
 	## Pistol and SMG keep most bodies whole; shotgun and rifle always take something off,
 	## a quarter of the time cutting the body in half; the minigun always cuts in half.
 	if weapon == "minigun": return "half"
+	if weapon == "fists": return ""   # soco não arranca nada
 	var roll := roll_rng.randf()
 	if weapon == "katana":
 		# A clean blade always takes something: mostly heads and arms, sometimes the whole body in two.
@@ -903,6 +904,10 @@ func phase(dt: float,wants: bool) -> void:
 ## map costs milliseconds, so they queue instead of all landing in one frame.
 var path_budget := 1000000
 
+## Quem está derrubado no chão (só a cidade derruba: CitySim).
+func _no_chao(_quem: Dictionary,_dt: float) -> void:
+	pass
+
 ## Seconds before an enemy may search again for the same chase.
 func repath_delay(_e: Dictionary) -> float:
 	return .45
@@ -980,6 +985,9 @@ func update(dt: float,input: Dictionary = {}) -> void:
 			e.death_age += dt
 			continue
 		if state != "playing": break
+		if e.get("down",0.0) > 0:   # derrubado: a cidade conta o tempo no chão (CitySim._no_chao)
+			_no_chao(e,dt)
+			continue
 		if e.get("rising",0.0) > 0:   # a body getting up, occupied: it neither moves nor shoots yet
 			e.rising = maxf(0,e.rising-dt)
 			e.cooldown = maxf(0,e.cooldown-dt)

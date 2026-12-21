@@ -29,8 +29,8 @@ func _process(dt: float) -> bool:
 	var sim = city.sim
 	_t("sim.update", func(): sim.update(d, {}))
 	_t("cars.update", func(): city.cars.update(d, 0.0, 0.0, false, false))
-	_t("actors.sync (gangue)", func(): for i in city.actors.size(): city.actors[i].sync(sim.player if i == 0 else sim.enemies[i - 1], d, false))
-	_t("guests.sync (pedestres)", func(): for i in city.guests.size(): city.guests[i].sync(sim.civilians[i], d, false))
+	_t("actors.sync (gangue)", func(): for i in city.actors.size(): city.actors[i].sync(sim.player if i == 0 else sim.enemies[i - 1], d, false, "fists"))
+	_t("guests.sync (pedestres)", func(): for i in city.guests.size(): city.guests[i].sync(sim.civilians[i], d, false, "fists", city._detalhe(sim.civilians[i].p)))
 	_t("effects.update", func(): city.effects.update(d, false))
 	_t("see_through", func(): city.world.see_through(city.camera.global_position, Vector3(sim.player.p.x, .2, sim.player.p.y)))
 	_t("camera+ui", func(): city._update_camera(d); city._update_ui(d))

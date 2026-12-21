@@ -22,7 +22,6 @@ const HP_MAX := 6
 const HP_REGEN_DELAY := 6.0     # seconds without a hit before health starts coming back
 const HP_REGEN_EVERY := 2.0     # one point every this many seconds after that
 const PANIC_RADIUS := 24.0      # a shot only scares the people who can hear it
-const PED_FLEE_SPEED := 3.6
 const PED_FLEE_TIME := 8.0
 const PED_ARRIVE := .3
 const MAX_PATH := 45.0          # metres: an enemy farther than this from where it wants to go does not search
@@ -34,8 +33,21 @@ const HASH_PAD := 1.0           # each solid also registers this far around itse
 const NO_RECTS: Array = []
 const JANELA := 224.0           # m: o lado da grade de A* em volta do herói (mapa grande; layout "grade": "janela"). 256 m custava ~5,5 ms só no grid.update()
 const JANELA_FOLGA := 56.0      # m: quanto o herói se afasta do centro da janela antes de ela ser refeita (sobram 56 m até a borda)
+## Soco (botão esquerdo de mãos vazias: sem mirar e sem a katana). Os números vêm do "Fall Guys Round 6": derruba quem
+## está de pé, o empurrão depende da força de quem bate e do peso de quem leva, e uma surra (~7 socos) mata.
+const SOCO := {"cooldown": .3, "strikes": [.18, .25, .18], "reach": .75, "arc": .9}
+const SOCO_MAX := 9.0           # m/s que um soco dá, no máximo
+const SOCO_MEDIO := 4.1         # o soco de força 3 vale 1 na surra
+const SOCOS_MATAR := 7.0
+const SOCO_VIRA := 1.0          # rad: o soco procura quem está ao alcance até este ângulo da mira
+const GUARDA_T := 1.5           # s de punhos erguidos depois do último soco
+const CAIDO_T := 2.6            # s no chão
+const LEVANTA_T := 1.1          # s levantando (o mesmo de ActorVisual.RISE_TIME)
+const EMPURRAO_FREIO := 6.0     # 1/s
 const MARGEM_GRADE := RADIUS + .09   # um sólido inchado disto enche as células de A* (o corpo cabe no centro da célula livre)
 var noise_at := Vector2.ZERO
+var impulso_carro := 0.0        # velocidade do carro que está atropelando agora (city_driving.gd): joga o corpo mole
+var mira := Vector2.INF         # para onde ele aponta, mesmo sem mirar (o soco vai para lá)
 var searches := 0               # path searches started so far (for the tests and for profiling)
 ## The cars, as oriented boxes (CityCar.footprint(), updated in place by the car): they move, so they
 ## stay out of the navigation grid but stop bodies, sight and bullets like any wall. The car he drives
@@ -355,14 +367,14 @@ func _janela_montar(centro: Vector2) -> void:
 
 func reset(play := true) -> void:
 	super.reset(play)
-	player.merge({"hp": HP_MAX, "hurt_t": 99.0, "regen_t": 0.0}, true)
+	player.merge({"hp": HP_MAX, "hurt_t": 99.0, "regen_t": 0.0, "golpe": "", "golpe_ang": 0.0, "guarda_t": 0.0, "guard": false}, true)
 	_janela_em_dia()   # o herói voltou ao início: a janela vai junto (a primeira vez, monta)
 	for c in civilians:
 		var entry: Dictionary = layout.civilians[c.id]
 		var loop := PackedVector2Array()
 		for q in entry.route: loop.append(point(q))
-		c.merge({"loop": loop, "leg": int(entry.leg), "dir": int(entry.dir), "flee_t": 0.0, "speed": float(entry.get("speed", 1.1)),
-			"model": String(entry.get("model", "guest_a")), "anim": "explore/Walk_Loop"}, true)
+		c.merge({"loop": loop, "leg": int(entry.leg), "dir": int(entry.dir), "flee_t": 0.0,
+			"speed": float(entry.get("speed", 1.1)), "fuga": float(entry.get("fuga", 3.6)), "massa": float(entry.get("massa", 1.0))}, true)
 		var to: Vector2 = loop[c.leg] - c.p
 		if to.length_squared() > .001: c.angle = to.angle()
 
@@ -374,7 +386,13 @@ func update(dt: float, input: Dictionary = {}) -> void:
 		return
 	path_budget = 1
 	_janela_em_dia()
+	mira = input.get("mira", input.get("aim", Vector2.INF))
 	super.update(dt, input)
+	player.guarda_t = maxf(0.0, player.guarda_t - dt)
+	player.guard = player.guarda_t > 0.0 and not player.melee and not player.aiming
+	if player.golpe == "fists" and player.swing >= 0.0:
+		if player.swing < SOCO.cooldown + .1: player.angle = player.golpe_ang   # o corpo não vira no meio do soco
+		else: player.golpe = ""
 	if state != "playing" or not player.alive: return
 	player.hurt_t += dt
 	if player.hp < HP_MAX and player.hurt_t >= HP_REGEN_DELAY:
@@ -382,6 +400,112 @@ func update(dt: float, input: Dictionary = {}) -> void:
 		if player.regen_t >= HP_REGEN_EVERY:
 			player.regen_t = 0.0
 			player.hp += 1
+
+# ------------------------------------------------------------------------------------ soco e derrubada
+
+func attack() -> void:
+	if player.melee or player.aiming: super.attack()
+	else: socar()
+
+func slash() -> void:
+	player.golpe = "katana"
+	super.slash()
+
+func socar() -> void:
+	if state != "playing" or player.cooldown > 0.0 or player.reload > 0.0 or player.get("in_car", false): return
+	player.golpe = "fists"
+	player.cooldown = SOCO.cooldown
+	player.swings += 1
+	player.struck = false
+	# O relógio é o da katana, que acerta em KATANA.strike: o jab e o gancho entram adiantados, o direto espera (_strike).
+	player.golpe_t = float(SOCO.strikes[(int(player.swings) - 1) % 3])
+	player.swing = maxf(0.0, KATANA.strike - player.golpe_t)
+	player.guarda_t = GUARDA_T
+	var ang: float = ((mira - player.p) as Vector2).angle() if mira.is_finite() and mira.distance_to(player.p) > .2 else float(player.angle)
+	var perto := INF
+	var vira := ang
+	for quem in enemies + civilians:
+		var para: Vector2 = quem.p - player.p
+		if not _de_pe(quem) or para.length() > SOCO.reach + RADIUS + .5 or para.length() >= perto: continue
+		if absf(angle_difference(ang, para.angle())) > SOCO_VIRA: continue
+		perto = para.length()
+		vira = para.angle()
+	player.golpe_ang = vira
+	player.angle = vira
+
+func _de_pe(quem: Dictionary) -> bool:
+	return quem.alive and float(quem.get("down", 0.0)) <= 0.0 and float(quem.get("rising", 0.0)) <= 0.0
+
+func _strike() -> void:
+	if player.golpe != "fists":
+		super._strike()
+		return
+	if player.swing < player.golpe_t:
+		player.struck = false   # a mão ainda não chegou: tenta de novo no próximo tick
+		return
+	var acertou := false
+	for quem in enemies + civilians:
+		if not _de_pe(quem): continue
+		var para: Vector2 = quem.p - player.p
+		if para.length() > SOCO.reach + RADIUS or absf(angle_difference(player.golpe_ang, para.angle())) > SOCO.arc or not can_see(player.p, quem.p): continue
+		acertou = true
+		var d := para.normalized() if para.length() > .01 else Vector2.from_angle(player.golpe_ang)
+		var forca := float(player.get("soco", SOCO_MEDIO))
+		quem.surra = float(quem.get("surra", 0.0)) + forca / SOCO_MEDIO
+		if quem.surra >= SOCOS_MATAR:
+			if quem.has("civilian"): kill_civilian(quem, d, "fists")
+			else: kill(quem, d, "fists")
+		else: derrubar(quem, d, minf(forca / pow(float(quem.get("massa", 1.0)), 2.0), SOCO_MAX), "fists")
+	events.append({"type": "punch", "p": player.p, "hit": acertou})
+
+## Joga alguém no chão: cai na direção d com v m/s (o empurrão se desfaz), fica CAIDO_T s e leva LEVANTA_T para levantar.
+func derrubar(quem: Dictionary, d: Vector2, v: float, arma: String) -> void:
+	quem.down = CAIDO_T
+	quem.rising = 0.0
+	quem.push = d * v
+	quem.windup = 0.0
+	quem.moving = false
+	var civil: bool = quem.has("civilian")
+	events.append({"type": "knockdown", "p": quem.p, "direction": d, "weapon": arma, "victim": -1 if civil else int(quem.id) + 1, "guest": int(quem.id) if civil else -1})
+	noise_at = quem.p
+	if civil: _flee(quem)
+	else:
+		quem.alerted = true
+		quem.memory = 3.5
+		quem.last_seen = player.p
+	_startle(quem.p)
+
+func _no_chao(quem: Dictionary, dt: float) -> void:
+	quem.down = maxf(0.0, quem.down - dt)
+	var antes: Vector2 = quem.p
+	move(quem, (quem.push as Vector2) * dt)
+	quem.velocity = ((quem.p as Vector2) - antes) / maxf(dt, .000001)
+	quem.push = (quem.push as Vector2) * exp(-EMPURRAO_FREIO * dt)
+	if quem.down <= 0.0: quem.rising = LEVANTA_T
+
+## A morte leva no evento o que o corpo mole precisa: a velocidade de quem morreu, o impulso do carro e se já estava no chão.
+func _anotar_morte(de: int, vel: Vector2, arma: String) -> void:
+	for i in range(de, events.size()):
+		if events[i].type != "blood": continue
+		events[i].vel = vel
+		if arma == "car": events[i].impulso = impulso_carro
+		return
+
+func kill(e: Dictionary, direction := Vector2.ZERO, gun := "pistol") -> void:
+	if not e.alive: return
+	var n := events.size()
+	var vel: Vector2 = e.velocity
+	e.floored = not _de_pe(e)
+	super.kill(e, direction, gun)
+	_anotar_morte(n, vel, gun)
+
+func kill_civilian(c: Dictionary, direction := Vector2.ZERO, gun := "pistol") -> void:
+	if not c.alive: return
+	var n := events.size()
+	var vel: Vector2 = c.velocity
+	c.floored = not _de_pe(c)
+	super.kill_civilian(c, direction, gun)
+	_anotar_morte(n, vel, gun)
 
 ## A hit takes a point of health; only the last one kills (Simulation.die keeps the death rules).
 func die(direction := Vector2.ZERO, gun := "pistol") -> void:
@@ -393,7 +517,10 @@ func die(direction := Vector2.ZERO, gun := "pistol") -> void:
 		events.append({"type": "hurt", "p": player.p, "direction": direction, "hp": player.hp})
 		return
 	player.hp = 0
+	var n := events.size()
+	var vel: Vector2 = player.velocity
 	super.die(direction, gun)
+	_anotar_morte(n, vel, gun)
 
 func shoot(a: Dictionary, team: String, gun: Dictionary = ENEMY_GUN) -> void:
 	noise_at = a.p
@@ -435,10 +562,16 @@ func _update_civilians(dt: float) -> void:
 		if not c.alive:
 			if c.state == "dead": c.death_age += dt
 			continue
+		if float(c.get("down", 0.0)) > 0.0:
+			_no_chao(c, dt)
+			continue
+		if float(c.get("rising", 0.0)) > 0.0:
+			c.rising = maxf(0.0, c.rising - dt)
+			continue
 		var speed: float = c.speed
 		if c.state == "flee":
 			c.flee_t -= dt
-			speed = PED_FLEE_SPEED
+			speed = c.fuga
 			if c.flee_t <= 0.0:
 				c.state = "calm"
 				c.alerted = false
@@ -452,4 +585,9 @@ func _update_civilians(dt: float) -> void:
 		c.velocity = (c.p - old) / maxf(dt, .000001)
 		c.moving = old.distance_squared_to(c.p) > .000001
 		if c.moving: c.angle = lerp_angle(c.angle, to.angle(), 1.0 - exp(-10.0 * dt))
-		c.anim = ("explore/Jog_Fwd_Loop" if c.state == "flee" else "explore/Walk_Loop") if c.moving else "explore/Idle_Loop"
+		# Parado contra um carro ou uma parede: depois de um instante, dá meia-volta no laço.
+		c.preso_t = 0.0 if (c.velocity as Vector2).length() > speed * .3 else float(c.get("preso_t", 0.0)) + dt
+		if c.preso_t > .7:
+			c.preso_t = 0.0
+			c.dir = -c.dir
+			c.leg = posmod(c.leg + c.dir, loop.size())
