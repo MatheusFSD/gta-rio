@@ -13,10 +13,11 @@ const Construtor = preload("res://scripts/city/mapa3d/construtor.gd")
 const Malha = preload("res://scripts/city/mapa3d/malha.gd")
 const Contexto = preload("res://scripts/city/volumetria/contexto.gd")
 const Volumetria = preload("res://scripts/city/volumetria/volumetria.gd")
+const Arquitetura = preload("res://scripts/city/arquitetura/arquitetura.gd")
 const SUPERFICIE := preload("res://shaders/superficie_v3.gdshader")
 const AGUA := preload("res://shaders/agua_v3.gdshader")
 
-const VERSAO := 3
+const VERSAO := 4
 const DIR := "res://assets/mapa_v3/"
 const CENA := DIR + "mapa_v3.scn"
 const DADOS := DIR + "layout.dat"
@@ -30,10 +31,13 @@ const CARROS := [["barra", "sedan", 0], ["barra", "taxi", 0], ["serra", "wagon",
 	["industrial", "cruiser", 2], ["periferia", "hatch", 0], ["urca", "sedan", 2], ["aeroporto", "police", 0]]
 
 ## O layout do mapa V3 para a simulação (gera e salva a cena se preciso), com as edificações da volumetria (Etapa 2:
-## scripts/city/volumetria), que têm o próprio cache: "edificacoes" = {cena, solo, partes convexas...}.
+## scripts/city/volumetria), que têm o próprio cache: "edificacoes" = {cena, colisao, solo, partes convexas...}, e com a arquitetura delas (Etapa 3:
+## scripts/city/arquitetura), também em cache próprio: "edificacoes.arquitetura" = {cena}.
 static func layout() -> Dictionary:
 	var L := _infraestrutura()
-	if not OS.has_environment("GTA_SEM_EDIFICACOES"): L["edificacoes"] = Volumetria.dados(VERSAO)   # (sem elas: só para comparar em testes)
+	if not OS.has_environment("GTA_SEM_EDIFICACOES"):   # (sem elas, ou só com os volumes brancos: para comparar em testes)
+		L["edificacoes"] = Volumetria.dados(VERSAO)
+		if not OS.has_environment("GTA_SEM_ARQUITETURA"): L.edificacoes["arquitetura"] = Arquitetura.dados(L.edificacoes)
 	return L
 
 static func _infraestrutura() -> Dictionary:

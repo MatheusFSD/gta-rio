@@ -78,6 +78,7 @@ func construir() -> void:
 	t = _marca("perfis", t)
 	for T in trechos: _estruturas(T)
 	for J in juncoes: _faixas_pedestre(J)
+	_conferir_faixas()
 	t = _marca("estruturas", t)
 	_ferrovia()
 	t = _marca("ferrovia", t)
@@ -748,6 +749,46 @@ func _faixas_pedestre(J: Dictionary) -> void:
 		T.faixas_ped.append({"a": a, "b": a + LARG_FAIXA, "ini": b.ini, "j": J.id})
 		J.faixas.append(b.t)
 		estat.faixas_ped += 1
+
+## Faixas mal postas saem (Etapa 3): as que acabam no asfalto de outra rua ou dentro de outro cruzamento em vez de numa
+## calçada, e a segunda de um quarteirão curto demais (duas zebras coladas, sem lugar para um carro entre elas).
+const ENTRE_FAIXAS := 14.0
+func _conferir_faixas() -> void:
+	var grade := {}   # célula de 32 m -> [[trecho, a, b, meia]]
+	for T in trechos:
+		var pts: PackedVector2Array = Geo.rdp(T.eixo.pd, .1)
+		for i in pts.size() - 1:
+			var c := Rect2(pts[i], Vector2.ZERO).expand(pts[i + 1]).grow(float(T.sec.meia) + 1.0)
+			for y in range(floori(c.position.y / 32.0), floori(c.end.y / 32.0) + 1):
+				for x in range(floori(c.position.x / 32.0), floori(c.end.x / 32.0) + 1):
+					var k := Vector2i(x, y)
+					if not grade.has(k): grade[k] = []
+					grade[k].append([T.id, pts[i], pts[i + 1], float(T.sec.meia)])
+	var ruim := func(T: Dictionary, f: Dictionary) -> bool:
+		for s: float in [f.a, (float(f.a) + float(f.b)) * .5, f.b]:
+			for lado: float in [-1.0, 1.0]:
+				var p: Vector2 = T.eixo.pos(s) + T.eixo.nrm(s) * lado * (float(T.sec.meia) + float(T.sec.calcada) * .5)
+				for g2 in grade.get(Vector2i(floori(p.x / 32.0), floori(p.y / 32.0)), []):
+					if g2[0] == T.id or p.distance_to(Geometry2D.get_closest_point_to_segment(p, g2[1], g2[2])) > float(g2[3]) - .1: continue
+					var o: Dictionary = trechos[g2[0]]
+					if absf(y_em(o, o.eixo.projetar(p).x) - y_em(T, s)) < 2.5: return true
+				for J in [juncoes[T.ja] if int(T.ja) >= 0 else {}, juncoes[T.jb] if int(T.jb) >= 0 else {}]:
+					if not J.is_empty() and (J.poly as PackedVector2Array).size() >= 3 and Geometry2D.is_point_in_polygon(p, J.poly): return true
+		return false
+	estat["faixas_tiradas"] = 0
+	for T in trechos:
+		if T.faixas_ped.is_empty(): continue
+		var fica: Array = T.faixas_ped.filter(func(f): return not ruim.call(T, f))
+		if fica.size() == 2 and absf(float(fica[0].a) - float(fica[1].a)) - LARG_FAIXA < ENTRE_FAIXAS:
+			# Fica a do cruzamento maior (na dúvida, a primeira).
+			fica = [fica[1 if juncoes[fica[1].j].bracos.size() > juncoes[fica[0].j].bracos.size() else 0]]
+		var saem: int = T.faixas_ped.size() - fica.size()
+		if saem == 0: continue
+		for f in T.faixas_ped:
+			if not fica.has(f): (juncoes[f.j].faixas as Array).erase(T.id)
+		T.faixas_ped = fica
+		estat.faixas_ped -= saem
+		estat.faixas_tiradas += saem
 
 ## Altura da calçada (acima do asfalto na borda) em s: o meio-fio inteiro, rebaixado nas faixas de pedestre.
 func meio_fio_em(T: Dictionary, s: float) -> float:

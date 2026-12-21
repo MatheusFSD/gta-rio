@@ -4,6 +4,8 @@ extends RefCounted
 ##   h: altura mínima e máxima (m); base: altura típica do tecido; ruido: amplitude do ruído espacial (m); f: 1/m do ruído
 ##   to: taxa de ocupação; ca: coeficiente de aproveitamento máximo; frente, prof: do lote (m); rec: recuos frontal,
 ##   lateral e de fundos (m); vazio: chance de terreno vago; contiguo: chance de encostar nos vizinhos;
+##   (Centro e Zona Sul se separam já no volume: no Centro a altura varia muito de lote a lote, com torres sobre
+##   embasamento; em Copacabana o gabarito é quase uma linha só, com os prédios encostados; em Ipanema eles se soltam.)
 ##   pd: pé-direito do pavimento tipo; terreo: do térreo (m); banda: faixa de transição (m); solo: chão do lote
 const NUM := ["h_min", "h_max", "base", "ruido", "to", "ca", "frente_min", "frente_max", "prof_min", "prof_max", "rec_frente", "rec_lado", "rec_fundo",
 	"vazio", "contiguo", "pd", "terreo"]
@@ -12,12 +14,12 @@ const PADRAO := {"h_min": 3.0, "h_max": 9.0, "base": 4.5, "ruido": 1.5, "f": .00
 	"prof_max": 26.0, "rec_frente": 3.0, "rec_lado": 1.4, "rec_fundo": 4.0, "vazio": .08, "contiguo": .2, "pd": 2.8, "terreo": 3.0, "banda": 90.0, "solo": "quintal", "tip": {}}
 
 const PERFIS := {
-	"centro": {"h_min": 12.0, "h_max": 60.0, "base": 21.0, "ruido": 11.0, "f": .010, "to": .90, "ca": 15.0, "frente_min": 9.0, "frente_max": 18.0,
+	"centro": {"h_min": 12.0, "h_max": 60.0, "base": 21.0, "ruido": 15.0, "f": .010, "to": .90, "ca": 15.0, "frente_min": 9.0, "frente_max": 18.0,
 		"prof_min": 12.0, "prof_max": 30.0, "rec_frente": 0.0, "rec_lado": 0.0, "rec_fundo": 1.2, "vazio": .04, "contiguo": .96, "pd": 3.2, "terreo": 4.6, "banda": 90.0,
-		"solo": "concreto", "tip": {"alinhado": .36, "embasamento_torre": .24, "escalonado": .18, "patio": .22}},
-	"copacabana": {"h_min": 15.0, "h_max": 42.0, "base": 27.0, "ruido": 6.0, "f": .008, "to": .74, "ca": 9.5, "frente_min": 15.0, "frente_max": 27.0,
-		"prof_min": 15.0, "prof_max": 25.0, "rec_frente": 1.2, "rec_lado": .4, "rec_fundo": 3.0, "vazio": .03, "contiguo": .75, "pd": 3.0, "terreo": 4.0, "banda": 80.0,
-		"solo": "concreto", "tip": {"alinhado": .5, "escalonado": .26, "patio": .12, "embasamento_torre": .12}},
+		"solo": "concreto", "tip": {"alinhado": .34, "embasamento_torre": .36, "escalonado": .16, "patio": .14}},
+	"copacabana": {"h_min": 15.0, "h_max": 38.0, "base": 28.5, "ruido": 2.6, "f": .008, "to": .74, "ca": 9.5, "frente_min": 15.0, "frente_max": 27.0,
+		"prof_min": 15.0, "prof_max": 25.0, "rec_frente": 1.2, "rec_lado": .2, "rec_fundo": 3.0, "vazio": .03, "contiguo": .92, "pd": 3.0, "terreo": 4.0, "banda": 80.0,
+		"solo": "concreto", "tip": {"alinhado": .66, "escalonado": .16, "patio": .14, "embasamento_torre": .04}},
 	"ipanema": {"h_min": 12.0, "h_max": 42.0, "base": 16.0, "ruido": 7.0, "f": .010, "to": .60, "ca": 7.0, "frente_min": 15.0, "frente_max": 26.0,
 		"prof_min": 16.0, "prof_max": 27.0, "rec_frente": 3.6, "rec_lado": 2.4, "rec_fundo": 4.5, "vazio": .05, "contiguo": .18, "pd": 3.0, "terreo": 3.6, "banda": 90.0,
 		"solo": "jardim", "tip": {"predio": .55, "lamina": .2, "escalonado": .15, "alinhado": .1}},

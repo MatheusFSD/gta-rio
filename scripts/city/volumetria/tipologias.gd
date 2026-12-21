@@ -2,8 +2,8 @@ extends RefCounted
 ## Do lote aos volumes. Cada função recebe o lote (loteamento.gd), os parâmetros do lugar (campos.gd) e a altura-alvo e
 ## devolve uma lista de edificações {tip, pegada, vols, pav, pd, to, ca, recuos}: volumes simples, sem fachada.
 ## Um volume: {p: polígono (planta), z0, z1 (m acima da soleira), c: cobertura}, com c:
-##   "laje" (plana), "duas" (duas águas), "quatro" (quatro águas), "serra" (dente de serra): as três últimas só em
-##   retângulos, com z1 = beiral e z2 = cumeeira.
+##   "laje" (plana), "uma" (uma água, alta no lado p[0]-p[1]), "duas" (duas águas), "quatro" (quatro águas), "serra"
+##   (dente de serra): as quatro últimas só em retângulos, com z1 = beiral e z2 = cumeeira.
 ## Áreas: P_construível = lote - faixas de recuo (uma por lado, conforme a rua, a divisa ou os fundos);
 ##   TO_real = área da pegada / área do lote (se a desejada não cabe, fica a que cabe);
 ##   pavimentos = piso(CA / TO_real), com CA = TO · H_alvo / pé-direito ≤ CA máximo do perfil, presos na altura do perfil;
@@ -20,7 +20,7 @@ static func edif(tip: String, pegada: PackedVector2Array, vols: Array, pav: int,
 	var ac := 0.0
 	for v in vols: h = maxf(h, float(v.z2))
 	for v in vols: ac += Geo.area(v.p) * maxf(1.0, roundf((float(v.z1) - float(v.z0)) / float(pr.pd)))
-	return {"tip": tip, "pegada": pegada, "vols": vols, "pav": pav, "pd": float(pr.pd), "h": h, "to": Geo.area(pegada) / float(l.area), "ca": ac / float(l.area), "recuos": rec, "t": l.t}
+	return {"tip": tip, "pegada": pegada, "vols": vols, "pav": pav, "pd": float(pr.pd), "ht": float(pr.terreo), "h": h, "to": Geo.area(pegada) / float(l.area), "ca": ac / float(l.area), "recuos": rec, "t": l.t}
 
 ## P_construível do lote: tira de cada lado a faixa do recuo dele.
 static func construivel(l: Dictionary, rf: float, rl: float, rt: float, so_um_lado := 0) -> PackedVector2Array:

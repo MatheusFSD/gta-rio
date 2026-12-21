@@ -259,7 +259,7 @@ func aceitar(e: Dictionary, l: Dictionary, bairro: String, quadra: int, lote: in
 			var v: Dictionary = ctx.vias[l.via] if int(l.via) >= 0 else {}
 			var y0 := ct.y + .06   # a soleira fica no ponto mais alto do terreno: nada enterrado
 			edifs.append({"id": id, "bairro": bairro, "quadra": quadra, "lote": lote, "tip": e.tip, "pos": Vector3(c.x, y0, c.y), "yaw": G.yaw(e.t), "pegada": e.pegada, "larg": cx.size.x, "prof": cx.size.y,
-				"h": e.h, "pav": e.pav, "pd": e.pd, "via": int(l.via), "rua": String(v.get("nome", "")), "cat": String(v.get("cat", "")), "frente": -G.normal(e.t), "recuos": e.recuos,
+				"h": e.h, "pav": e.pav, "pd": e.pd, "ht": e.ht, "via": int(l.via), "rua": String(v.get("nome", "")), "cat": String(v.get("cat", "")), "frente": -G.normal(e.t), "recuos": e.recuos,
 				"semente": G.semente(SEMENTE, lote, id), "base": ct.x - ENTERRA, "desnivel": ct.y - ct.x, "vols": e.vols, "to": e.to, "ca": e.ca, "especial": especial})
 			var box := Geo.caixa(e.pegada)
 			for y in range(floori(box.position.y / CEL_E), floori(box.end.y / CEL_E) + 1):

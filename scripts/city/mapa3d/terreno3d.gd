@@ -345,11 +345,26 @@ func _cor(k: int, i: int, j: int, inclin: float) -> Color:
 	if lote[k] == 1 and b != "rural": c = Color(String(COR_LOTE.get(b, "837b69")))
 	if r > .05: c = c.lerp(Color("3f6633").lerp(Color("4a7339"), ru), smoothstep(.05, .6, r))
 	if pr > .2 and h < 4.0: c = c.lerp(Color("b09a6a"), smoothstep(.2, .7, pr))
+	# A areia vai até a água (antes sobrava uma tira de grama entre as duas) e escurece, molhada, na linha da maré.
+	var beira := _areia_beira(k, i, j)
+	if beira > 0.0 and h < 3.0: c = c.lerp(Color("b09a6a"), beira)
+	if maxf(pr, beira) > .3 and h < .75: c = c.lerp(Color("8d7c58"), (1.0 - smoothstep(.3, .75, h)) * .7)
 	var dg := absf(hf[k] - hn[k])
 	if dg > .6 and pri[k] == INF: c = c.lerp(Color("8a6a4a"), smoothstep(.6, 3.0, dg) * .7)
 	if inclin > .9: c = c.lerp(Color("7c766b"), smoothstep(.9, 1.6, inclin))
 	if topo.sdf_costa[k] > -1.0 and topo.sdf_costa[k] < 2.0 and pr < .2 and h < 2.0: c = c.lerp(Color("6f6a5f"), .5)   # costão/cais
 	return c * var_
+
+## Quanto o vértice é a beira de uma praia: perto da água e a menos de ~24 m (6 células) de areia.
+func _areia_beira(k: int, i: int, j: int) -> float:
+	var dc: float = topo.sdf_costa[k]
+	if dc > 26.0 or dc < -6.0: return 0.0
+	var melhor := 0.0
+	for r in [2, 4, 6, 9]:
+		for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+			var q: Vector2i = Vector2i(i, j) + (o as Vector2i) * int(r)
+			if q.x >= 0 and q.y >= 0 and q.x < nx and q.y < nz: melhor = maxf(melhor, float(topo.praia[q.y * nx + q.x]) * (1.0 - float(r) / 13.0))
+	return smoothstep(.2, .45, melhor) * (1.0 - smoothstep(18.0, 26.0, dc))
 
 func montar(malha) -> void:
 	var cx_n := ceili(float(nx - 1) / CHUNK_CEL)

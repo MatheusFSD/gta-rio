@@ -67,6 +67,20 @@ tipologia, posição, rotação, pegada, dimensões, pavimentos, rua da frente, 
 interiores e propriedades. As edificações entre a câmera e o herói se recolhem a 1,1 m do chão (`city_world.gd`,
 `shaders/volumetria.gdshader`); no modo deus a cidade fica inteira. `GTA_SEM_EDIFICACOES=1` abre o mapa sem elas.
 
+## A arquitetura (Etapa 3)
+Código em `scripts/city/arquitetura/`. Veste os volumes da Etapa 2 sem mexer neles: a colisão, a navegação e os tiros usam os
+volumes; o que se vê é `assets/mapa_v3/arquitetura.scn`, com cache e `VERSAO` próprios (`arquitetura.gd`; refaz em ≈ 10 s).
+- **Gramática**: `perfis_arquitetonicos.gd` (pesos de estilo por bairro, receitas, cores) → `gramatica.gd` (projeto de cada
+  edificação, por hash: sempre o mesmo) → `fachadas.gd` (embasamento, pavimentos, coroamento; nada em parede encostada em
+  outra) e `coberturas.gd` (telhados, lajes, caixas-d'água). Marcos, estádio, tanques e terminais em `especiais.gd`.
+- **Níveis de detalhe** (`lod.gd`): componentes 3D em MultiMesh de perto; depois a casca, com as mesmas janelas desenhadas; além
+  de 640 m, um quad por face. `GTA_SEM_ARQUITETURA=1` mostra os volumes brancos (serve para comparar desempenho).
+- **Biblioteca do Blender**: `art/blender/arquitetura_modulos.py` e `arquitetura_marcos.py`; texturas em `art/texturas/`.
+- **Cor**: no renderizador Compatibility, o que o shader escreve em `ALBEDO` já é sRGB. Não converter a paleta para linear.
+
+**Para mexer num bairro**: mudar pesos ou cores em `perfis_arquitetonicos.gd`, subir `VERSAO` em `arquitetura.gd` e rodar
+`tests/arquitetura_bake.gd` (bake e validação). Imagens: `tests/capture_arquitetura.gd` (`GTA_VISTAS=rua`, `alto` ou nomes).
+
 ## O que veio do Hard Boyled (`scripts/core`)
 - `simulation.gd`: regras de movimento, fôlego, mira, armas, katana, balas, IA (patrulha, visão, reação, perseguição com A*), civis, gore.
 - `actor_visual.gd`, `body_parts.gd`, `detective_animation.gd`, `detective_coat.gd`: personagens, animações, desmembramento, sobretudo.

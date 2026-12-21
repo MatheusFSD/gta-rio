@@ -110,27 +110,42 @@ func _central() -> void:
 		var q := G.ret(cc, su, (float(S.u1) - float(S.u0)) * .5 - 4.0, 1.6)
 		_por("plataforma_onibus", "centro", q, [Tip.vol(q, 0.0, 3.4)], su, 1, j, Q)
 
-## A Praça XV: o chão entre a Beira-Mar e a baía, no fim da Presidente Vargas. O Paço de um lado e a estação das barcas
-## na beira d'água.
+## A Praça XV: o chão entre a Beira-Mar e a baía, no fim da Presidente Vargas, composto pelo eixo dela. No fundo do eixo,
+## na beira d'água, a estação das barcas; de um lado o Paço, do outro o palácio da assembleia (os dois volumes mais
+## largos e baixos do Centro, de frente um para o outro); no vazio entre eles, o chafariz da pirâmide e o obelisco.
 func _praca_xv() -> void:
 	var m := _marco("PRACA XV")
 	if m == Vector2.INF: return
 	nomes.append("praca_xv")
-	var praca := G.regular(m + Vector2(10, 0), 62.0, 20)
-	for P in urb.res.livre(praca):
+	var u := Vector2(1, 0).rotated(deg_to_rad(-1.8))
+	var v := G.normal(u)
+	var o := Vector2(2722, 585)          # a ponta da Presidente Vargas
+	var piso := G.ret(o + u * 16.0 + v * 2.0, u, 52.0, 72.0)
+	for P in urb.res.livre(piso):
 		var Q: PackedVector2Array = G.maior(Geometry2D.intersect_polygons(P, urb.ilha_in))
 		if Q.size() >= 3 and Geo.area(Q) > 200.0: urb.chao(Q, 4)
-	var u := Vector2(1, 0).rotated(deg_to_rad(4.0))
-	for tenta in [[-32.0, 0.0], [-38.0, 6.0], [32.0, 0.0], [38.0, 6.0]]:
-		var p := G.ret(m + Vector2(-8.0 + tenta[1], tenta[0]), u, 16.0, 8.0)
-		if urb.res.conflito(p) == "" and _por("paco", "centro", p, [Tip.vol(p, 0.0, 9.0, "quatro", 11.4)], u, 2): break
-	# A estação das barcas: anda para leste até a costa e recua.
-	for dy in [0.0, 14.0, -14.0, 28.0]:
-		var c := m + Vector2(16.0, dy)
-		while Geometry2D.is_point_in_polygon(c + Vector2(14.0, 0), urb.ctx.ilha) and c.x < 2850.0: c.x += 2.0
-		var p := G.ret(c - Vector2(8.0, 0), Vector2.RIGHT, 9.0, 13.0)
-		var tc := c - Vector2(8.0, 0)
-		if urb.res.conflito(p) == "" and _por("estacao_das_barcas", "centro", p, [Tip.vol(p, 0.0, 7.4), Tip.vol(G.ret(tc, Vector2.RIGHT, 2.6, 2.6), 7.4, 13.5)], Vector2.RIGHT, 2): break
+	for q in [[10.0, 7.0, 66.0], [30.0, 5.0, 60.0]]:   # as faixas de pedra portuguesa que amarram os dois palácios
+		var F: PackedVector2Array = G.maior(urb.res.livre(G.ret(o + u * float(q[0]) + v * 2.0, u, q[1], q[2])))
+		if F.size() >= 3: urb.chao(F, 7)
+	# [nome, ao longo do eixo, de través, meia largura (u), meia profundidade (v), a frente olha para -v ou +v]
+	for dx in [0.0, 3.0, -3.0, 6.0]:
+		var c := o + u * (-4.0 + float(dx)) - v * 44.0
+		var p := G.ret(c, -u, 19.0, 12.5)   # o Paço, ao norte, de frente para o sul
+		if urb.res.conflito(p) == "" and G.fora(p, urb.ilha_in) < .01 and \
+			_por("paco", "centro", p, [Tip.vol(p, 0.0, 10.5, "quatro", 14.0)], -u, 2): break
+	for dx in [0.0, 4.0, 8.0]:
+		var c := o + u * (2.0 + float(dx)) + v * 42.0
+		var p := G.ret(c, u, 22.0, 12.0)    # o palácio da assembleia, ao sul, de frente para o norte (daí para baixo é a faixa livre da pista)
+		var tambor := G.regular(c + v * 1.0, 7.0, 12)
+		if urb.res.conflito(p) == "" and _por("palacio_da_assembleia", "centro", p, [Tip.vol(p, 0.0, 15.0), Tip.vol(tambor, 15.0, 20.0), Tip.vol(G.regular(c + v * 1.0, 5.2, 12), 20.0, 24.5)], u, 3): break
+	for dx in [36.0, 34.0, 32.0, 30.0, 27.0]:
+		var c := o + u * float(dx) + v * 2.0
+		var p := G.ret(c, v, 15.0, 7.0)     # a estação das barcas, atravessada no fim do eixo, de frente para a praça
+		if urb.res.conflito(p) == "" and G.fora(p, urb.ilha_in) < .01 and _por("estacao_das_barcas", "centro", p, [Tip.vol(p, 0.0, 8.0), Tip.vol(G.ret(c, v, 3.0, 3.0), 8.0, 19.0)], -v, 2): break
+	for q in [["chafariz_da_piramide", 14.0, 24.0, 2.6, 9.0], ["obelisco", 14.0, -21.0, 2.0, 14.0]]:
+		var c := o + u * float(q[1]) + v * float(q[2])
+		var p := G.ret(c, u, q[3], q[3])
+		if urb.res.conflito(p) == "": _por(q[0], "centro", p, [Tip.vol(p, 0.0, 1.6), Tip.vol(G.ret(c, u, float(q[3]) * .45, float(q[3]) * .45), 1.6, q[4])], u, 1)
 
 func _igreja(P: PackedVector2Array, bairro: String, i: int, escala := 1.0) -> void:
 	var u := _dir(P)

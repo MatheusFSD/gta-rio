@@ -166,6 +166,13 @@ func _telhado(p: PackedVector2Array, y1: float, y2: float, tipo: String, cob: Co
 			_face(PackedVector3Array([up.call(a0, y1), up.call(a1, y1), up.call(a0, y2)]), _lado(a, b, d), _cor)
 			_face(PackedVector3Array([up.call(b0, y1), up.call(b1, y1), up.call(b0, y2)]), -_lado(a, b, d), _cor)
 		return
+	if tipo == "uma":   # uma água: o lado p[0]-p[1] fica no alto (y2) e o oposto no beiral (y1)
+		_agua([up.call(p[0], y2), up.call(p[1], y2), up.call(p[2], y1), up.call(p[3], y1)], cob)
+		_parede(p[0], p[1], y1, y2, _cor)
+		for q in [[p[1], p[2], p[1]], [p[3], p[0], p[0]]]:
+			var dd: Vector2 = (q[1] - q[0]).normalized()
+			_face(PackedVector3Array([up.call(q[0], y1), up.call(q[1], y1), up.call(q[2], y2)]), Vector3(dd.y, 0, -dd.x), _cor)
+		return
 	var rec := minf(W * .5, L * .5) if tipo == "quatro" else 0.0
 	var m0 := (a + d) * .5 + u * rec
 	var m1 := (b + c) * .5 - u * rec
@@ -191,18 +198,10 @@ func _agua(pts: Array, cor: Color) -> void:
 	var n := (v[1] - v[0]).cross(v[2] - v[0]).normalized()
 	_face(v, n if n.y > 0.0 else -n, cor)
 
-## Monta os nós: Visual/E_x_z (malha) e Colisao/K_x_z (trimesh), só na camada de física 1.
-func cena(material: Material) -> Node3D:
+## O desenho: Visual/E_x_z (uma malha por pedaço).
+func cena_visual(material: Material) -> Node3D:
 	var raiz := Node3D.new()
-	raiz.name = "Edificacoes"
-	var vis := Node3D.new()
-	vis.name = "Visual"
-	raiz.add_child(vis)
-	vis.owner = raiz
-	var col := Node3D.new()
-	col.name = "Colisao"
-	raiz.add_child(col)
-	col.owner = raiz
+	raiz.name = "Visual"
 	for k: Vector2i in pedacos:
 		var P: Pedaco = pedacos[k]
 		var arr := []
@@ -219,14 +218,22 @@ func cena(material: Material) -> Node3D:
 		mi.name = "E_%d_%d" % [k.x, k.y]
 		mi.mesh = mesh
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		vis.add_child(mi)
+		raiz.add_child(mi)
 		mi.owner = raiz
+	return raiz
+
+## A física: Colisao/K_x_z (trimesh por pedaço), só na camada 1.
+func cena_colisao() -> Node3D:
+	var raiz := Node3D.new()
+	raiz.name = "Colisao"
+	for k: Vector2i in pedacos:
+		var P: Pedaco = pedacos[k]
 		if P.f.is_empty(): continue
 		var body := StaticBody3D.new()
 		body.name = "K_%d_%d" % [k.x, k.y]
 		body.collision_layer = 1
 		body.collision_mask = 0
-		col.add_child(body)
+		raiz.add_child(body)
 		body.owner = raiz
 		var cs := CollisionShape3D.new()
 		var forma := ConcavePolygonShape3D.new()

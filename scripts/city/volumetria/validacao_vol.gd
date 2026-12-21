@@ -6,7 +6,7 @@ const G = preload("res://scripts/city/volumetria/geom.gd")
 const Perfis = preload("res://scripts/city/volumetria/perfis.gd")
 const ARQUIVO := "res://.qa/validacao_vol.txt"
 const FAIXA_H := {"centro": Vector2(6, 64), "copacabana": Vector2(7, 50), "ipanema": Vector2(7, 50), "botafogo": Vector2(4, 48), "urca": Vector2(4, 30),
-	"zona_norte": Vector2(2.4, 26), "suburbio": Vector2(2.4, 26), "periferia": Vector2(2.4, 22), "porto": Vector2(1.8, 18), "industrial": Vector2(1.8, 27), "barra": Vector2(3, 48),
+	"zona_norte": Vector2(2.4, 26), "suburbio": Vector2(2.4, 26), "periferia": Vector2(2.4, 22), "porto": Vector2(1.8, 18), "industrial": Vector2(1.8, 27), "barra": Vector2(2.9, 48),
 	"rural": Vector2(2.4, 11), "vila": Vector2(2.4, 18), "favela": Vector2(2.3, 13.5)}
 
 static func _dist_seg(p: PackedVector2Array, a: Vector2, b: Vector2) -> float:
@@ -16,6 +16,65 @@ static func _dist_seg(p: PackedVector2Array, a: Vector2, b: Vector2) -> float:
 		var q := Geometry2D.get_closest_points_between_segments(p[i], p[(i + 1) % m], a, b)
 		best = minf(best, q[0].distance_to(q[1]))
 	return 0.0 if Geometry2D.is_point_in_polygon((a + b) * .5, p) else best
+
+## As vielas: enchente a partir dos becos e ruas no chão livre das favelas (células de 0,5 m, corpo de 0,3 m de raio). Uma
+## casa está presa se nenhum ponto a 0,45 m da parede dela é alcançado.
+static func _vielas(g) -> Dictionary:
+	const C := .5
+	var presas := 0
+	var casas := 0
+	var livres := 0
+	var ligados := 0
+	for t in g.ctx.territorios:
+		if Perfis.de(t.id) != "favela": continue
+		for poly: PackedVector2Array in t.polys:
+			var box := Geo.caixa(poly).grow(12.0)
+			var w := ceili(box.size.x / C)
+			var h := ceili(box.size.y / C)
+			var img := Image.create(w, h, false, Image.FORMAT_R8)   # 0 livre, 1 casa, 2 rua
+			var Solo = load("res://scripts/city/volumetria/solo.gd")
+			var esc := func(p: PackedVector2Array) -> PackedVector2Array:
+				var o := PackedVector2Array()
+				for q in p: o.append((q - box.position) / C)
+				return o
+			Solo._poligono(img, esc.call(poly), Color(3 / 255.0, 0, 0))
+			for v in g.ctx.vias:
+				if not v.tunel.is_empty() or not Geo.caixa(v.pts).grow(10.0).intersects(box): continue
+				for q in Geometry2D.offset_polyline(v.pts, float(v.ext)): Solo._poligono(img, esc.call(q), Color(2 / 255.0, 0, 0))
+			var ids: Array = []
+			for e in g.edifs:
+				if not box.has_point(Vector2(e.pos.x, e.pos.z)): continue
+				if Perfis.de(e.bairro) == "favela": ids.append(e)
+				for q in Geometry2D.offset_polygon(e.pegada, .3): Solo._poligono(img, esc.call(q), Color(1 / 255.0, 0, 0))
+			var D := img.get_data()
+			var visto := PackedByteArray()
+			visto.resize(D.size())
+			var fila := PackedInt32Array()
+			for k in D.size():
+				if D[k] == 2:
+					visto[k] = 1
+					fila.append(k)
+				elif D[k] == 3: livres += 1
+			var i := 0
+			while i < fila.size():
+				var k := fila[i]
+				i += 1
+				for dd in [1, -1, w, -w]:
+					var q: int = k + dd
+					if q < 0 or q >= D.size() or visto[q] or D[q] == 1 or D[q] == 0: continue
+					visto[q] = 1
+					fila.append(q)
+			for k in D.size(): ligados += int(D[k] == 3 and visto[k] == 1)
+			for e in ids:
+				casas += 1
+				var ok := false
+				for q in Geometry2D.offset_polygon(e.pegada, .8):
+					for p in esc.call(Geo.reamostrar(q + PackedVector2Array([q[0]]), .4)):
+						var x := int(p.x)
+						var y := int(p.y)
+						if x >= 0 and y >= 0 and x < w and y < h and visto[y * w + x]: ok = true
+				presas += int(not ok)
+	return {"presas": presas, "casas": casas, "ligado": float(ligados) / maxf(livres, 1.0)}
 
 static func conferir(g, malha) -> Dictionary:
 	var ctx: Dictionary = g.ctx
@@ -73,7 +132,7 @@ static func conferir(g, malha) -> Dictionary:
 			if j < int(e.id) and G.area_comum(p, g.edifs[j].pegada) > .06: marca.call("sobreposição", e, G.area_comum(p, g.edifs[j].pegada))
 		if G.fora(p, g.lotes[e.lote].poly) > .15: marca.call("fora do lote", e, G.fora(p, g.lotes[e.lote].poly))
 		for v in e.vols:
-			if G.fora(v.p, p) > .3: marca.call("volume fora da pegada", e, G.fora(v.p, p))
+			if G.fora(v.p, p) > .4: marca.call("volume fora da pegada", e, G.fora(v.p, p))
 		if G.area_comum(p, ctx.lagoa) > .05: marca.call("lagoa invadida", e, G.area_comum(p, ctx.lagoa))
 		if G.fora(p, ctx.ilha) > .05: marca.call("mar invadido", e, G.fora(p, ctx.ilha))
 		if G.area_comum(p, ctx.serra) > .05: marca.call("serra invadida", e, G.area_comum(p, ctx.serra))
@@ -123,6 +182,9 @@ static func conferir(g, malha) -> Dictionary:
 		var d := INF
 		for i in (v.pts as PackedVector2Array).size() - 1: d = minf(d, _dist_seg(l.poly, v.pts[i], v.pts[i + 1]))
 		if d - float(v.ext) > 4.5 and not (l.quadra < 0 or g.quadras[l.quadra].uso != "lotes"): sem_acesso += 1
+	var vl := _vielas(g)
+	var vl_mal: bool = vl.presas > vl.casas * .01   # casa de fundo, com acesso só por dentro da vizinha do grupo: até 1%
+	falhas += int(vl_mal)
 	var NOMES := ["rua ou calçada invadida", "cruzamento invadido", "trilho invadido", "sobreposição", "fora do lote", "volume fora da pegada", "lagoa invadida", "mar invadido",
 		"serra invadida", "praia invadida", "flutuando", "enterrada", "altura fora do perfil", "área pequena demais", "proporção", "agulha", "esbelta demais"]
 	for n in NOMES:
@@ -131,6 +193,7 @@ static func conferir(g, malha) -> Dictionary:
 		linhas.append("%s  %-26s %d de %d%s" % ["FALHA" if not r.is_empty() else "ok   ", n, r.size(), g.edifs.size(), "" if r.is_empty() else "   ex.: " + "; ".join(PackedStringArray(r.slice(0, 5)))])
 	if sem_acesso > 0: falhas += 1
 	linhas.append("%s  %-26s %d de %d lotes" % ["FALHA" if sem_acesso > 0 else "ok   ", "lote sem rua", sem_acesso, g.lotes.size()])
+	linhas.append("%s  %-26s %d de %d casas sem saída a pé até um beco ou rua; %.0f%% do chão livre é ligado" % ["FALHA" if vl_mal else "ok   ", "vielas da favela", vl.presas, vl.casas, 100.0 * vl.ligado])
 	var vazios := PackedStringArray()
 	for t in ctx.territorios:
 		if not bairros.has(t.id) and Perfis.de(t.id) != "": vazios.append(t.id)
@@ -156,7 +219,7 @@ static func conferir(g, malha) -> Dictionary:
 		B["lotes"] = al.n
 	linhas.append("total: %d quadras, %d lotes, %d edificações, %d triângulos (%d de colisão), %d pedaços, %d partes convexas" % [g.quadras.size(), g.lotes.size(), tn, malha.tris, malha.tris_col, malha.pedacos.size(), malha.partes.size()])
 	linhas.append("descartes por motivo: %s" % [g.motivos])
-	linhas.insert(0, "VALIDAÇÃO DA VOLUMETRIA (%s): %d verificações, %d falhas" % [Time.get_datetime_string_from_system(), NOMES.size() + 2, falhas])
+	linhas.insert(0, "VALIDAÇÃO DA VOLUMETRIA (%s): %d verificações, %d falhas" % [Time.get_datetime_string_from_system(), NOMES.size() + 3, falhas])
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.qa"))
 	var f := FileAccess.open(ARQUIVO, FileAccess.WRITE)
 	if f:

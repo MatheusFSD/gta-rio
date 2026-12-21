@@ -73,16 +73,23 @@ func definir_altura(key: int, y: float) -> void:
 
 ## O que tapa o herói some: o relevo sobre o túnel (e o teto do tubo, e o topo dos portais) quando ele está lá
 ## dentro, e as edificações entre a câmera e ele (ou a rua em volta dele), que se recolhem até 1,1 m do chão.
-## Com a câmera solta (modo deus) a cidade fica inteira.
-func see_through(camera_at: Vector3, target: Vector3, solta := false) -> void:
-	_tampas(target)
+## Com a câmera solta (modo deus) a cidade fica inteira; em terceira pessoa (de_perto), também o relevo sobre o túnel.
+func see_through(camera_at: Vector3, target: Vector3, solta := false, de_perto := false) -> void:
+	_tampas(Vector3.INF if de_perto else target)
 	if partes.is_empty(): return
 	if not solta: _raios(camera_at, target)
 	_recolher(get_process_delta_time())
 
 func _edificacoes(dados: Dictionary, mapa: Node) -> void:
 	if dados.is_empty(): return
-	add_child((load(String(dados.cena)) as PackedScene).instantiate())
+	# A colisão é a dos volumes; o que se vê é a arquitetura (scripts/city/arquitetura), ou os volumes brancos sem ela.
+	var casa := Node3D.new()
+	casa.name = "Edificacoes"
+	add_child(casa)
+	casa.add_child((load(String(dados.colisao)) as PackedScene).instantiate())
+	var arq: Dictionary = dados.get("arquitetura", {})
+	var visual := (load(String(arq.get("cena", dados.cena))) as PackedScene).instantiate()
+	casa.add_child(visual)
 	partes = dados.partes
 	for i in partes.size():
 		var bb: Rect2 = partes[i].bb
@@ -93,9 +100,8 @@ func _edificacoes(dados: Dictionary, mapa: Node) -> void:
 				grade_partes[k].append(i)
 	img_oc = Image.create(LARG_OC, ceili(float(dados.n) / LARG_OC) + 1, false, Image.FORMAT_R8)
 	tex_oc = ImageTexture.create_from_image(img_oc)
-	for no in get_node("Edificacoes/Visual").get_children():
-		((no as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("ocultos", tex_oc)
-		break   # o material é um só para todos os pedaços
+	if arq.is_empty(): ((visual.get_child(0) as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("ocultos", tex_oc)   # um material só
+	else: visual.definir_ocultos(tex_oc)
 	for a in FAROL:
 		if int(a[1]) == 0: alvos.append(Vector2.ZERO)
 		for k in int(a[1]): alvos.append(Vector2.from_angle(TAU * (k + .5) / int(a[1])) * float(a[0]))
@@ -180,7 +186,7 @@ func _tampas(alvo: Vector3) -> void:
 	var p := Vector2(alvo.x, alvo.z)
 	for t in tampas:
 		var dentro := false
-		if Geometry2D.is_point_in_polygon(p, t.poly):
+		if alvo.is_finite() and Geometry2D.is_point_in_polygon(p, t.poly):
 			var best := INF
 			var yv := 0.0
 			for a in t.amostras:

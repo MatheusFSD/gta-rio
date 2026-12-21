@@ -1,0 +1,600 @@
+{
+"px": 256,
+"colunas": 8,
+"modulos": [
+{
+"nome": "jan_correr",
+"w": 2.4,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 0,
+"tris": 46
+},
+{
+"nome": "jan_ac",
+"w": 2.4,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 1,
+"tris": 78
+},
+{
+"nome": "jan_basculante",
+"w": 2.0,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 2,
+"tris": 64
+},
+{
+"nome": "jan_veneziana",
+"w": 2.4,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 3,
+"tris": 140
+},
+{
+"nome": "jan_veneziana_fechada",
+"w": 2.2,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 4,
+"tris": 108
+},
+{
+"nome": "jan_guilhotina",
+"w": 2.0,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 5,
+"tris": 132
+},
+{
+"nome": "porta_sacada",
+"w": 2.0,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 6,
+"tris": 232
+},
+{
+"nome": "jan_fita",
+"w": 3.0,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 7,
+"tris": 60
+},
+{
+"nome": "pele_vidro",
+"w": 3.0,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 8,
+"tris": 40
+},
+{
+"nome": "brise_vertical",
+"w": 3.0,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 9,
+"tris": 64
+},
+{
+"nome": "brise_horizontal",
+"w": 3.0,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 10,
+"tris": 106
+},
+{
+"nome": "cobogo",
+"w": 1.8,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 11,
+"tris": 104
+},
+{
+"nome": "varanda",
+"w": 3.2,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 12,
+"tris": 60
+},
+{
+"nome": "varanda_grade",
+"w": 3.2,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 13,
+"tris": 220
+},
+{
+"nome": "jan_banheiro",
+"w": 1.4,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 14,
+"tris": 52
+},
+{
+"nome": "deco_vertical",
+"w": 2.2,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 15,
+"tris": 106
+},
+{
+"nome": "deco_faixa",
+"w": 2.8,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 16,
+"tris": 78
+},
+{
+"nome": "jan_popular",
+"w": 1.8,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 17,
+"tris": 56
+},
+{
+"nome": "jan_grade",
+"w": 2.0,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 18,
+"tris": 164
+},
+{
+"nome": "vao_tijolo",
+"w": 1.8,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 19,
+"tris": 42
+},
+{
+"nome": "jan_colonial",
+"w": 2.2,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 20,
+"tris": 140
+},
+{
+"nome": "grelha",
+"w": 2.8,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 21,
+"tris": 62
+},
+{
+"nome": "tijolo_vidro",
+"w": 1.4,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 22,
+"tris": 140
+},
+{
+"nome": "vitro_industrial",
+"w": 3.6,
+"h": 3.0,
+"estica": true,
+"classe": "andar",
+"quadro": 23,
+"tris": 98
+},
+{
+"nome": "veneziana_industrial",
+"w": 2.6,
+"h": 3.0,
+"estica": false,
+"classe": "andar",
+"quadro": 24,
+"tris": 44
+},
+{
+"nome": "vitrine",
+"w": 4.0,
+"h": 4.0,
+"estica": true,
+"classe": "loja",
+"quadro": 25,
+"tris": 156
+},
+{
+"nome": "porta_aco",
+"w": 3.6,
+"h": 4.0,
+"estica": true,
+"classe": "loja",
+"quadro": 26,
+"tris": 122
+},
+{
+"nome": "porta_aco_meia",
+"w": 3.6,
+"h": 4.0,
+"estica": true,
+"classe": "loja",
+"quadro": 27,
+"tris": 136
+},
+{
+"nome": "boteco",
+"w": 3.8,
+"h": 4.0,
+"estica": true,
+"classe": "loja",
+"quadro": 28,
+"tris": 248
+},
+{
+"nome": "portaria",
+"w": 3.2,
+"h": 4.0,
+"estica": false,
+"classe": "loja",
+"quadro": 29,
+"tris": 116
+},
+{
+"nome": "portal_deco",
+"w": 3.4,
+"h": 4.0,
+"estica": false,
+"classe": "loja",
+"quadro": 30,
+"tris": 174
+},
+{
+"nome": "portal_classico",
+"w": 3.0,
+"h": 4.0,
+"estica": false,
+"classe": "loja",
+"quadro": 31,
+"tris": 247
+},
+{
+"nome": "pilotis",
+"w": 4.0,
+"h": 4.0,
+"estica": true,
+"classe": "loja",
+"quadro": 32,
+"tris": 82
+},
+{
+"nome": "garagem",
+"w": 3.6,
+"h": 4.0,
+"estica": false,
+"classe": "loja",
+"quadro": 33,
+"tris": 114
+},
+{
+"nome": "terreo_grade",
+"w": 2.4,
+"h": 4.0,
+"estica": false,
+"classe": "loja",
+"quadro": 34,
+"tris": 172
+},
+{
+"nome": "terreo_servico",
+"w": 2.4,
+"h": 4.0,
+"estica": false,
+"classe": "loja",
+"quadro": 35,
+"tris": 58
+},
+{
+"nome": "arcada",
+"w": 3.4,
+"h": 4.0,
+"estica": true,
+"classe": "loja",
+"quadro": 36,
+"tris": 175
+},
+{
+"nome": "porta_madeira",
+"w": 1.6,
+"h": 3.0,
+"estica": false,
+"classe": "porta",
+"quadro": 37,
+"tris": 122
+},
+{
+"nome": "porta_ferro",
+"w": 1.4,
+"h": 3.0,
+"estica": false,
+"classe": "porta",
+"quadro": 38,
+"tris": 112
+},
+{
+"nome": "porta_vidro",
+"w": 2.8,
+"h": 3.0,
+"estica": false,
+"classe": "porta",
+"quadro": 39,
+"tris": 62
+},
+{
+"nome": "alpendre",
+"w": 2.6,
+"h": 2.7,
+"estica": true,
+"classe": "porta",
+"quadro": 40,
+"tris": 68
+},
+{
+"nome": "portao_industrial",
+"w": 5.4,
+"h": 5.0,
+"estica": false,
+"classe": "galpao",
+"quadro": 41,
+"tris": 146
+},
+{
+"nome": "vitro_alto",
+"w": 4.0,
+"h": 5.0,
+"estica": true,
+"classe": "galpao",
+"quadro": 42,
+"tris": 98
+},
+{
+"nome": "vitro_arco",
+"w": 4.0,
+"h": 5.0,
+"estica": true,
+"classe": "galpao",
+"quadro": 43,
+"tris": 161
+},
+{
+"nome": "marquise",
+"w": 1.0,
+"h": 0.4,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 18
+},
+{
+"nome": "marquise_curta",
+"w": 1.0,
+"h": 0.3,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 10
+},
+{
+"nome": "toldo",
+"w": 3.0,
+"h": 1.2,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 64
+},
+{
+"nome": "cornija",
+"w": 1.0,
+"h": 0.7,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 70
+},
+{
+"nome": "friso",
+"w": 1.0,
+"h": 0.2,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 12
+},
+{
+"nome": "balaustrada",
+"w": 2.0,
+"h": 0.9,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 108
+},
+{
+"nome": "coroa_deco",
+"w": 2.4,
+"h": 1.6,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 66
+},
+{
+"nome": "pilastra",
+"w": 0.5,
+"h": 1.0,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 6
+},
+{
+"nome": "caixa_dagua",
+"w": 1.4,
+"h": 1.5,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 162
+},
+{
+"nome": "caixa_dagua_torre",
+"w": 2.0,
+"h": 3.0,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 92
+},
+{
+"nome": "antena",
+"w": 1.6,
+"h": 3.2,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 108
+},
+{
+"nome": "chamine",
+"w": 0.7,
+"h": 1.6,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 24
+},
+{
+"nome": "exaustor",
+"w": 1.0,
+"h": 1.2,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 76
+},
+{
+"nome": "torre_resfriamento",
+"w": 3.0,
+"h": 2.6,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 188
+},
+{
+"nome": "vergalhoes",
+"w": 0.4,
+"h": 0.9,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 60
+},
+{
+"nome": "cano",
+"w": 0.2,
+"h": 1.0,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 22
+},
+{
+"nome": "escada_marinheiro",
+"w": 0.6,
+"h": 1.0,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 40
+},
+{
+"nome": "lanternim",
+"w": 3.0,
+"h": 1.3,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 16
+},
+{
+"nome": "letreiro",
+"w": 1.0,
+"h": 1.0,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 2
+},
+{
+"nome": "placa_vertical",
+"w": 0.9,
+"h": 3.0,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 36
+},
+{
+"nome": "pinha",
+"w": 0.5,
+"h": 0.9,
+"estica": false,
+"classe": "solta",
+"quadro": -1,
+"tris": 66
+},
+{
+"nome": "poste_varanda",
+"w": 0.2,
+"h": 1.0,
+"estica": true,
+"classe": "solta",
+"quadro": -1,
+"tris": 8
+}
+]
+}
