@@ -33,7 +33,7 @@ func setup(simulation) -> void:
 		add_child(car)
 		car.setup(String(entry.kind), int(entry.paint))
 		var angle := float(entry.angle)
-		var t := Transform3D(Basis(Vector3.UP, PI / 2 - angle), Vector3(float(entry.p[0]), .05, float(entry.p[1])))
+		var t := Transform3D(Basis(Vector3.UP, PI / 2 - angle), Vector3(float(entry.p[0]), float(entry.get("y", .05)), float(entry.p[1])))
 		car.global_transform = t
 		starts.append(t)
 		cars.append(car)

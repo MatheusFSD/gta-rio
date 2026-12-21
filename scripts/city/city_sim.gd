@@ -15,12 +15,14 @@ extends "res://scripts/core/simulation.gd"
 ## em blocked(), wall_hit(), surface_at() e na grade de A*; sólido sem "yaw" segue exatamente o caminho de sempre.
 const CityLayout = preload("res://scripts/city/city_layout.gd")
 const CityIlha = preload("res://scripts/city/city_ilha.gd")
-## Qual mapa o jogo carrega: a ilha (3 x 2 km, etapa 2 em diante) ou o quarteirão antigo (880 x 610 m, que
-## os testes antigos ainda usam). Para voltar ao antigo basta trocar MAPA_PADRAO, ou, sem mexer em arquivo,
-## rodar com a variável de ambiente GTA_MAPA=antigo.
+const MapaV3 = preload("res://scripts/city/mapa3d/mapa_v3.gd")
+## Qual mapa o jogo carrega: o mapa V3 (a planta V3 em 3D: relevo, vias com greide, pontes e túneis; o padrão),
+## a ilha plana (etapas 2 e 3) ou o quarteirão antigo (880 x 610 m, que os testes antigos ainda usam). Sem mexer
+## em arquivo: variável de ambiente GTA_MAPA=ilha ou GTA_MAPA=antigo.
+const MAPA_V3 := "v3"
 const MAPA_ILHA := "ilha"
 const MAPA_ANTIGO := "antigo"
-const MAPA_PADRAO := MAPA_ILHA
+const MAPA_PADRAO := MAPA_V3
 const HP_MAX := 6
 const HP_REGEN_DELAY := 6.0     # seconds without a hit before health starts coming back
 const HP_REGEN_EVERY := 2.0     # one point every this many seconds after that
@@ -184,11 +186,14 @@ func repath_delay(e: Dictionary) -> float:
 ## O mapa em uso: o padrão, ou o da variável de ambiente GTA_MAPA.
 static func mapa() -> String:
 	var env := OS.get_environment("GTA_MAPA")
-	return env if env in [MAPA_ILHA, MAPA_ANTIGO] else MAPA_PADRAO
+	return env if env in [MAPA_V3, MAPA_ILHA, MAPA_ANTIGO] else MAPA_PADRAO
 
 func load_level(index: int) -> void:
 	level = index
-	layout = CityIlha.build() if mapa() == MAPA_ILHA else CityLayout.build()
+	match mapa():
+		MAPA_V3: layout = MapaV3.layout()
+		MAPA_ILHA: layout = CityIlha.build()
+		_: layout = CityLayout.build()
 	bounds = rect(layout.bounds)
 	exit_rect = rect(layout.exit)
 	solids.clear()

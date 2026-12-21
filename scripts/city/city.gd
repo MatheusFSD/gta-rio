@@ -93,13 +93,14 @@ func _ready() -> void:
 	effects.name = "Effects"
 	add_child(effects)
 	effects.setup(camera, sim)
+	if world.v3: effects.chao = func(_p: Vector2) -> float: return chao_y
 	sound = SoundBoard.new()
 	add_child(sound)
 	_setup_cursor()
 	_spawn_actors()
 	_build_ui()
 	respawn()
-	focus = Vector3(sim.player.p.x, 0, sim.player.p.y)
+	focus = Vector3(sim.player.p.x, chao_y, sim.player.p.y)
 	_update_camera(1.0, true)
 	_update_activity()
 
@@ -160,6 +161,10 @@ func respawn() -> void:
 	hit_stop = 0.0
 	hurt_flash = 0.0
 	alerted_before.clear()
+	if world.v3:   # de volta ao começo: o raio da altura do chão parte da calçada do começo
+		world.alturas.clear()
+		chao_y = float(sim.layout.get("inicio_y", 0.0))
+		world.definir_altura(0, chao_y)
 	for i in actors.size():
 		var visual = actors[i]
 		visual.visible = true
@@ -279,17 +284,22 @@ func _process(delta: float) -> void:
 		if sim.civilians[i].get("dormant", false): continue
 		guests[i].sync(sim.civilians[i], vdt, frozen)
 		guests[i].position.y = world.lift(10000 + i, sim.civilians[i].p)
+	if world.v3:   # o relevo: câmera, mira e efeitos acompanham a altura do chão do herói (ou do carro dele)
+		if cars.driving:
+			chao_y = cars.driving.global_position.y - CAR_BASE
+			world.definir_altura(0, chao_y)
+		else: chao_y = actors[0].position.y
 	effects.update(vdt, frozen)
 	_update_camera(delta)
 	_update_cursor(aim_position(), delta)
-	world.see_through(camera.global_position, Vector3(sim.player.p.x, .2, sim.player.p.y))
+	world.see_through(camera.global_position, Vector3(sim.player.p.x, .2 + chao_y, sim.player.p.y))
 	_update_ui(delta)
 
 # ---------------------------------------------------------------- what is awake
 
 ## Is this ground point inside `rect` (screen pixels) when looked at through the camera?
 func _on_screen(p: Vector2, rect: Rect2) -> bool:
-	var at := Vector3(p.x, 1.0, p.y)
+	var at := Vector3(p.x, 1.0 + chao_y, p.y)
 	return not camera.is_position_behind(at) and rect.has_point(camera.unproject_position(at))
 
 ## Off screen and unaware, nobody thinks, walks, searches or animates and cars sit frozen; they pick up
@@ -342,16 +352,18 @@ func aim_position() -> Vector2:
 	var direction := camera.project_ray_normal(mouse)
 	camera.h_offset = offset.x
 	camera.v_offset = offset.y
-	var hit: Variant = Plane(Vector3.UP, 1.15).intersects_ray(origin, direction)
+	var hit: Variant = Plane(Vector3.UP, 1.15 + chao_y).intersects_ray(origin, direction)
 	return Vector2(hit.x, hit.z) if hit != null else sim.player.p
 
 var drive_pull := 1.0
+var chao_y := 0.0               # altura do chão do herói (mapa V3; 0 nos planos)
+const CAR_BASE := .4            # do centro do carro ao chão, parado
 var world_scale := 1.0          # the world clock on the last tick: 0 in a hit stop, slowed as he dies
 var tick := 0
 
 func _update_camera(dt: float, snap := false) -> void:
 	zoom = zoom_target if snap else lerpf(zoom, zoom_target, 1.0 - exp(-8.0 * dt))
-	var target := Vector3(sim.player.p.x, 0, sim.player.p.y)
+	var target := Vector3(sim.player.p.x, chao_y, sim.player.p.y)
 	if sim.player.aiming and sim.state == "playing":
 		var ahead: Vector2 = (aim_position() - sim.player.p) * LOOK_AHEAD
 		ahead = ahead.limit_length(LOOK_AHEAD_MAX)

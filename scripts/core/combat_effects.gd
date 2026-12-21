@@ -78,6 +78,12 @@ var solid_rects: Array[Rect2] = []
 var solid_tops := PackedFloat32Array()
 var solid_cells := {}               # Vector2i -> Array of indices into solid_rects
 
+## Altura do chão num ponto da planta (o mapa V3 tem relevo): a cidade passa a altura do chão do herói; nos mapas
+## planos fica vazia e tudo segue nas alturas de sempre.
+var chao := Callable()
+func y_chao(p: Vector2) -> float:
+	return float(chao.call(p)) if chao.is_valid() else 0.0
+
 func setup(view: Camera3D,sim) -> void:
 	camera = view
 	simulation = sim
@@ -187,7 +193,7 @@ func _hole(event: Dictionary) -> void:
 	var n := face_normal(r,event.p)
 	var height := minf(1.15,float(event.h)-.12)
 	if height < .1: return
-	_mark(holes,hole_total,Vector3(event.p.x,height,event.p.y),Vector3(n.x,0,n.y),HOLE_SIZE[surface]*rng.randf_range(.85,1.2),HOLE_RIM[surface])
+	_mark(holes,hole_total,Vector3(event.p.x,height+y_chao(event.p),event.p.y),Vector3(n.x,0,n.y),HOLE_SIZE[surface]*rng.randf_range(.85,1.2),HOLE_RIM[surface])
 	hole_total += 1
 
 func _crack(event: Dictionary) -> void:
@@ -195,7 +201,7 @@ func _crack(event: Dictionary) -> void:
 	var r: Rect2 = event.rect
 	var thin_z := r.size.y <= r.size.x
 	var p: Vector2 = event.p
-	var at := Vector3(p.x,minf(1.15,float(event.h)-.15),r.end.y+.006) if thin_z else Vector3(r.get_center().x,minf(1.15,float(event.h)-.15),p.y)
+	var at := Vector3(p.x,minf(1.15,float(event.h)-.15)+y_chao(p),r.end.y+.006) if thin_z else Vector3(r.get_center().x,minf(1.15,float(event.h)-.15)+y_chao(p),p.y)
 	var normal := Vector3.BACK if thin_z else Vector3.RIGHT
 	_mark(cracks,crack_total,at,normal,rng.randf_range(.22,.34),Color.WHITE)
 	crack_total += 1
@@ -269,7 +275,7 @@ func consume(events: Array[Dictionary],actors: Array[Node3D],guests: Array[Node3
 		match event.type:
 			"shot":
 				var index := 0 if event.team == "player" else int(event.shooter)+1
-				var p := Vector3(event.p.x,1.15,event.p.y)
+				var p := Vector3(event.p.x,1.15+y_chao(event.p),event.p.y)
 				if index >= 0 and index < actors.size():
 					actors[index].fire_flash()
 					p = actors[index].muzzle.global_position
@@ -286,11 +292,11 @@ func consume(events: Array[Dictionary],actors: Array[Node3D],guests: Array[Node3
 			"trace": _trace(event,actors)
 			"slash": _slash(event)
 			"impact":
-				var p := Vector3(event.p.x,1.15,event.p.y)
+				var p := Vector3(event.p.x,1.15+y_chao(event.p),event.p.y)
 				var normal := Vector3(event.direction.x,0,event.direction.y)
 				var surface: String = event.get("surface","spark")
 				var debris: Dictionary = DEBRIS.get(surface,DEBRIS.spark)
-				if event.has("rect"): p.y = clampf(float(event.h)-.12,.15,1.15)
+				if event.has("rect"): p.y = clampf(float(event.h)-.12,.15,1.15)+y_chao(event.p)
 				for i in debris.count:
 					var spread := Vector3(rng.randf_range(-1,1),rng.randf_range(.5,2),rng.randf_range(-1,1))
 					_add_bit(p,normal*rng.randf_range(.5,1.5)*debris.speed+spread*debris.speed*.5,debris.colors[i%debris.colors.size()],debris.size*rng.randf_range(.6,1.4),debris.life*rng.randf_range(.8,1.2))
@@ -298,7 +304,7 @@ func consume(events: Array[Dictionary],actors: Array[Node3D],guests: Array[Node3
 			"glass": _crack(event)
 			"unravel","wisp_gone","tear","camera_down","blackout":
 				# A torn casca's tenant coming apart, a flame snuffed out, a bag ripped: dark dust.
-				var p := Vector3(event.p.x,1.0,event.p.y)
+				var p := Vector3(event.p.x,1.0+y_chao(event.p),event.p.y)
 				var colors: Array = DUST.get(event.type)
 				for i in 10:
 					_add_bit(p+Vector3(rng.randf_range(-.2,.2),rng.randf_range(-.3,.5),rng.randf_range(-.2,.2)),
@@ -384,10 +390,11 @@ func _make_room() -> void:
 			return
 
 func _trace(event: Dictionary,actors: Array[Node3D]) -> void:
-	var origin := Vector3(event.origin.x,1.15,event.origin.y)
+	var yc := 1.15+y_chao(event.origin)
+	var origin := Vector3(event.origin.x,yc,event.origin.y)
 	var direction := Vector3(event.direction.x,0,event.direction.y)
-	var a := Vector3(event.a.x,1.15,event.a.y)
-	var b := Vector3(event.b.x,1.15,event.b.y)
+	var a := Vector3(event.a.x,yc,event.a.y)
+	var b := Vector3(event.b.x,yc,event.b.y)
 	var index := 0 if event.team == "player" else int(event.shooter)+1
 	var muzzle_position: Vector3 = event.get("projectile",{}).get("muzzle",origin+direction*.50)
 	if not event.has("projectile") and index >= 0 and index < actors.size():
@@ -425,7 +432,7 @@ func _stain(p: Vector2,radius: float,color: Color,grow := .0) -> void:
 	sheet.visible_instance_count = mini(sheet_used[index],STAINS_PER_SHEET)
 	sheet.set_instance_color(slot,color)
 	var turn := Basis(Vector3.UP,rng.randf()*TAU)
-	var at := Vector3(p.x,.105+float(stain_total%24)*.0005,p.y)
+	var at := Vector3(p.x,.105+float(stain_total%24)*.0005+y_chao(p),p.y)
 	stain_total += 1
 	sheet.set_instance_transform(slot,Transform3D(turn.scaled(Vector3(radius,1,radius)*(.2 if grow > 0 else 1.0)),at))
 	if grow > 0: growing.append({"sheet":sheet,"slot":slot,"turn":turn,"at":at,"radius":radius,"age":0.0,"grow":grow})
@@ -436,7 +443,7 @@ func _blood(p: Vector2,direction: Vector2,colors: Array = BLOOD.human) -> void:
 	for i in 13:
 		var sideways := Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(.3,2.1)
 		var velocity := direction*rng.randf_range(1.1,3.5)+sideways
-		_add_bit(Vector3(p.x,1.05,p.y),Vector3(velocity.x,rng.randf_range(1,3.3),velocity.y),colors[2] if i%3 else colors[3],Vector3.ONE*rng.randf_range(.055,.115),1.4,true)
+		_add_bit(Vector3(p.x,1.05+y_chao(p),p.y),Vector3(velocity.x,rng.randf_range(1,3.3),velocity.y),colors[2] if i%3 else colors[3],Vector3.ONE*rng.randf_range(.055,.115),1.4,true)
 	for i in 6:
 		var offset := direction*rng.randf_range(.35,1.35)+Vector2.from_angle(rng.randf()*TAU)*.35
 		# Scatter must not paint through a wall on the opposite side of a room.
@@ -475,7 +482,7 @@ func _slash(event: Dictionary) -> void:
 	node.mesh = mesh
 	node.material_override = material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.position = Vector3(event.p.x,0,event.p.y)
+	node.position = Vector3(event.p.x,y_chao(event.p),event.p.y)
 	add_child(node)
 	slashes.append({"node":node,"material":material,"age":0.0})
 
@@ -500,14 +507,14 @@ func update(dt: float,paused := false) -> void:
 		bit.v.y -= 9.8*dt
 		var before: Vector3 = bit.node.position
 		var after: Vector3 = before+bit.v*dt
-		var ground := .12
+		var ground := .12+y_chao(Vector2(before.x,before.z))
 		if bit.has("tumble"): bit.node.rotate(bit.tumble.normalized(),dt*bit.tumble.length())
 		if bit.get("gib",false):
 			bit.node.rotate_x(dt*bit.spin.x)
 			bit.node.rotate_y(dt*bit.spin.y)
 			bit.node.rotate_z(dt*bit.spin.z)
 			var box: AABB = Transform3D(bit.node.basis,Vector3.ZERO)*bit.node.get_aabb()
-			ground = .11-box.position.y
+			ground = .11-box.position.y+y_chao(Vector2(before.x,before.z))
 		for index in _solids_near(before,after):
 			if minf(before.y,after.y) > solid_tops[index]: continue
 			var t := LapaSimulation.segment_box(Vector2(before.x,before.z),Vector2(after.x,after.z),solid_rects[index])
@@ -528,7 +535,7 @@ func update(dt: float,paused := false) -> void:
 					# A severed limb should settle along the floor, not balance upright.
 					_lay_flat(bit.node,bit.get("lie_axis",Vector3.ZERO))
 					var resting_box: AABB = Transform3D(bit.node.basis,Vector3.ZERO)*bit.node.get_aabb()
-					after.y = .11-resting_box.position.y
+					after.y = .11-resting_box.position.y+y_chao(Vector2(after.x,after.z))
 				else: bit.node.rotation = Vector3(0,bit.node.rotation.y,0)
 		bit.node.position = after
 		if not bit.landed and not bit.get("gib",false): bit.node.rotate_x(dt*9); bit.node.rotate_z(dt*7)

@@ -27,8 +27,18 @@ var lifted := {}
 var fade_material: StandardMaterial3D
 var batch_material: StandardMaterial3D
 var unit_box := BoxMesh.new()
+## Mapa V3 (relevo, vias com greide, pontes, túneis): a cena vem pronta de assets/mapa_v3 (scripts/city/mapa3d) e
+## a altura do chão de quem anda a pé sai de um raio para baixo contra a colisão do mapa (camada própria, sem carros).
+var v3 := false
+var camada_mapa := 0
+var tampas: Array = []    # {node, poly, amostras: [[x, z, y da via]], oculta}: o relevo sobre um túnel
+var alturas := {}         # quem -> última altura do chão (o raio parte dela + RAIO_ACIMA)
+const RAIO_ACIMA := 2.5
 
 func build(layout: Dictionary) -> void:
+	if layout.get("v3", false):
+		_v3(layout)
+		return
 	fade_material = StandardMaterial3D.new()
 	fade_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fade_material.albedo_color = Color(.85, .9, 1.0, .18)
@@ -113,6 +123,7 @@ func _flush_batches() -> void:
 ## Altura em que um personagem em p deve ser desenhado: na passarela, lá em cima; na escada, no degrau.
 ## Quem só passa por baixo da passarela (sem ter subido pela escada) continua no chão. key: quem é.
 func lift(key: int, p: Vector2) -> float:
+	if v3: return chao(key, p)
 	var up: bool = lifted.get(key, false)
 	var h := 0.0
 	var inside := false
@@ -795,6 +806,7 @@ static func _kept_run(pts: PackedVector2Array) -> PackedVector2Array:
 
 ## Some com os prédios (e casas, e o teto do túnel) que ficam entre a câmera e o protagonista.
 func see_through(camera_at: Vector3, target: Vector3) -> void:
+	if v3: _tampas(target)
 	for b in buildings:
 		var box: AABB = b.aabb
 		# Longe do herói não tapa nada: nem testa (a cidade tem centenas de prédios).
@@ -934,3 +946,70 @@ func _agua(a: Dictionary) -> void:
 	mi.position = Vector3(float(r[0]) + float(r[2]) * .5, float(a.y), float(r[1]) + float(r[3]) * .5)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+# ------------------------------------------------------------------------------------------------ mapa V3
+## A cena do mapa V3 (terreno, vias, obras, água e a colisão por pedaço) e a física que não vem nela: os limites
+## do mapa (paredes altas, o relevo passa de 40 m) e um chão de segurança bem abaixo do fundo do mar.
+func _v3(layout: Dictionary) -> void:
+	v3 = true
+	camada_mapa = int(layout.get("camada_mapa", 1))
+	var cena := load(String(layout.cena_v3)) as PackedScene
+	var mapa := cena.instantiate()
+	add_child(mapa)
+	for t in layout.get("tampas", []):
+		var no := mapa.get_node_or_null(String(t.no))
+		if no: tampas.append({"node": no, "poly": t.poly, "amostras": t.amostras, "oculta": false})
+	var ground := StaticBody3D.new()
+	ground.name = "Ground"
+	var plane := CollisionShape3D.new()
+	var fundo := WorldBoundaryShape3D.new()
+	fundo.plane = Plane(Vector3.UP, -30.0)
+	plane.shape = fundo
+	ground.add_child(plane)
+	add_child(ground)
+	var statics := StaticBody3D.new()
+	statics.name = "Solids"
+	add_child(statics)
+	var b := Rect2(float(layout.bounds[0]), float(layout.bounds[1]), float(layout.bounds[2]), float(layout.bounds[3]))
+	for edge in [Rect2(b.position.x - 2, b.position.y - 2, b.size.x + 4, 2), Rect2(b.position.x - 2, b.end.y, b.size.x + 4, 2),
+			Rect2(b.position.x - 2, b.position.y, 2, b.size.y), Rect2(b.end.x, b.position.y, 2, b.size.y)]:
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(edge.size.x, 300.0, edge.size.y)
+		shape.shape = box
+		shape.position = Vector3(edge.get_center().x, 110.0, edge.get_center().y)
+		statics.add_child(shape)
+
+## Altura do chão em p para quem (key) anda a pé: um raio de cima (da última altura + RAIO_ACIMA, para não subir
+## num tabuleiro que passa por cima) até bem abaixo, só contra a colisão do mapa.
+func chao(key: int, p: Vector2) -> float:
+	var y0: float = alturas.get(key, NAN)
+	var de := 400.0 if is_nan(y0) else y0 + RAIO_ACIMA
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, de, p.y), Vector3(p.x, -40.0, p.y), camada_mapa)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var y := float(hit.position.y) if not hit.is_empty() else (0.0 if is_nan(y0) else y0)
+	alturas[key] = y
+	return y
+
+## Quem entra num carro ou volta ao começo leva a altura junto (o raio do próximo quadro parte dela).
+func definir_altura(key: int, y: float) -> void:
+	alturas[key] = y
+
+## O relevo sobre o túnel (e o teto do tubo, e o topo dos portais) some quando o herói está lá dentro: dentro do
+## polígono da tampa e abaixo da via mais próxima + 4 m.
+func _tampas(alvo: Vector3) -> void:
+	var p := Vector2(alvo.x, alvo.z)
+	for t in tampas:
+		var dentro := false
+		if Geometry2D.is_point_in_polygon(p, t.poly):
+			var best := INF
+			var yv := 0.0
+			for a in t.amostras:
+				var dd := p.distance_squared_to(Vector2(a[0], a[1]))
+				if dd < best:
+					best = dd
+					yv = float(a[2])
+			dentro = alvo.y < yv + 4.0
+		if dentro == t.oculta: continue
+		t.oculta = dentro
+		(t.node as Node3D).visible = not dentro
