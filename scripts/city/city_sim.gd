@@ -13,6 +13,9 @@ extends "res://scripts/core/simulation.gd"
 ## Sólidos girados: um sólido do layout pode trazer "yaw" (radianos, como Basis(Vector3.UP, yaw) gira o desenho): o retângulo
 ## "r" girado em torno do próprio centro. Vira uma caixa orientada no formato das dos carros (c, half, right, fwd), e entra
 ## em blocked(), wall_hit(), surface_at() e na grade de A*; sólido sem "yaw" segue exatamente o caminho de sempre.
+## Edificações: as partes convexas da volumetria (layout.edificacoes.partes: p, n, d = lados, normais para fora e as
+## distâncias) que tocam o chão. Mesma grade espacial, mesmas consultas; as células de A* de cada uma são calculadas na
+## primeira vez em que ela entra na janela.
 ## O mapa é o V3 (scripts/city/mapa3d: a planta V3 em 3D, com relevo, vias com greide, pontes e túneis).
 const MapaV3 = preload("res://scripts/city/mapa3d/mapa_v3.gd")
 const HP_MAX := 6
@@ -43,6 +46,7 @@ var hash_opaque := {}           # the same without what can be seen over
 var hash_giro := {}             # Vector2i -> Array[Dictionary]: os sólidos com yaw (caixas orientadas), todos
 var hash_giro_opaque := {}      # e os mesmos sem o que se vê por cima
 var giros: Array[Dictionary] = []   # os sólidos com yaw, na ordem do layout
+var hash_poly := {}             # Vector2i -> Array[Dictionary]: as partes convexas das edificações que tocam o chão
 var janela := false             # a grade de A* é só uma janela em volta do herói
 var janela_centro := Vector2.INF   # o centro da última janela montada
 var janela_montagens := 0       # quantas vezes a janela foi montada (para os testes)
@@ -129,6 +133,8 @@ func blocked(p: Vector2, radius := RADIUS) -> bool:
 		if p.distance_squared_to(q) < r2: return true
 	for o in hash_giro.get(cell, NO_RECTS):
 		if in_car(o, p, radius): return true
+	for o in hash_poly.get(cell, NO_RECTS):
+		if no_convexo(o, p, radius): return true
 	for car in cars:
 		if ((car.c as Vector2) - p).length_squared() > car.reach2: continue
 		if in_car(car, p, radius): return true
@@ -148,6 +154,9 @@ func wall_hit(a: Vector2, b: Vector2, margin := 0.0, glass := false) -> float:
 			for o in table_giro.get(key, NO_RECTS):   # no referencial da caixa a linha é a mesma (t não muda) e a caixa fica alinhada
 				var h: Vector2 = (o.half as Vector2) + Vector2.ONE * margin
 				t = minf(t, segment_box(car_local(o, a), car_local(o, b), Rect2(-h, h * 2.0)))
+			for o in hash_poly.get(key, NO_RECTS):
+				var c := no_trecho(o, a, b - a, margin)
+				if c.x <= c.y: t = minf(t, c.x)
 	for car in cars:
 		if car.driven and player.get("in_car", false): continue
 		var near := Geometry2D.get_closest_point_to_segment(car.c, a, b)
@@ -156,11 +165,44 @@ func wall_hit(a: Vector2, b: Vector2, margin := 0.0, glass := false) -> float:
 		t = minf(t, segment_box(car_local(car, a), car_local(car, b), Rect2(-h - Vector2.ONE * margin, (h + Vector2.ONE * margin) * 2)))
 	return t
 
+## O corpo de raio r em p toca o convexo? Fora de um lado por mais que r: não. Senão, a distância exata aos lados (cantos).
+static func no_convexo(o: Dictionary, p: Vector2, r: float) -> bool:
+	if not (o.bb as Rect2).grow(r).has_point(p): return false
+	var n: PackedVector2Array = o.n
+	var d: PackedFloat32Array = o.d
+	var fora := -INF
+	for i in n.size():
+		fora = maxf(fora, n[i].dot(p) - d[i])
+		if fora >= r: return false
+	if fora <= 0.0: return true
+	var q: PackedVector2Array = o.p
+	for i in q.size():
+		if Geometry2D.get_closest_point_to_segment(p, q[i], q[(i + 1) % q.size()]).distance_squared_to(p) < r * r: return true
+	return false
+
+## O trecho [t0, t1] de a + v·t dentro do convexo inchado de folga (Cyrus-Beck); t0 > t1: não passa por ele.
+static func no_trecho(o: Dictionary, a: Vector2, v: Vector2, folga: float) -> Vector2:
+	var t0 := 0.0
+	var t1 := 1.0
+	var n: PackedVector2Array = o.n
+	var d: PackedFloat32Array = o.d
+	for i in n.size():
+		var den := n[i].dot(v)
+		var num := d[i] + folga - n[i].dot(a)
+		if absf(den) < .000001:
+			if num < 0.0: return Vector2(1, 0)
+		elif den > 0.0: t1 = minf(t1, num / den)
+		else: t0 = maxf(t0, num / den)
+		if t0 > t1: return Vector2(1, 0)
+	return Vector2(t0, t1)
+
 func surface_at(p: Vector2) -> Dictionary:
 	for car in cars:
 		if in_car(car, p, .06): return {"surface": "metal"}
 	for o in hash_giro.get(_cell(p), NO_RECTS):   # o buraco de bala usa "rect": para um sólido girado vai a caixa envolvente
 		if in_car(o, p, .03): return {"surface": SURFACES.get(String(o.type), "stone"), "rect": o.bb, "h": float(o.h)}
+	for o in hash_poly.get(_cell(p), NO_RECTS):
+		if no_convexo(o, p, .05): return {"surface": "stone", "rect": o.bb, "h": float(o.h)}
 	return super.surface_at(p)   # (pula os girados: ver Simulation.surface_at)
 
 ## A search across the whole map is a frame's worth of work: past MAX_PATH it is not started. No mapa grande, só há grade na
@@ -187,7 +229,10 @@ func load_level(index: int) -> void:
 	hash_opaque.clear()
 	hash_giro.clear()
 	hash_giro_opaque.clear()
+	hash_poly.clear()
 	giros.clear()
+	for o in (layout.get("edificacoes", {}) as Dictionary).get("partes", []):
+		if o.solo: _bucket(hash_poly, o.bb, o)
 	for entry in layout.solids:
 		var r := rect(entry.r)
 		# Benches and the fountain stop a body but not a look over them.
@@ -243,7 +288,20 @@ func _encher(g: Rect2) -> void:
 	if b.x < a.x or b.y < a.y: return
 	grid.fill_solid_region(Rect2i(a, b - a + Vector2i.ONE), true)
 
+## As corridas de células de A* dentro de um convexo inchado de MARGEM_GRADE: uma por linha da grade.
+static func _corridas_poly(o: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var bb: Rect2 = (o.bb as Rect2).grow(MARGEM_GRADE)
+	for z in range(ceili(bb.position.y / CELL), floori(bb.end.y / CELL) + 1):
+		var c := no_trecho(o, Vector2(bb.position.x, z * CELL), Vector2(bb.size.x, 0), MARGEM_GRADE)
+		if c.x > c.y: continue
+		var x0 := ceili((bb.position.x + bb.size.x * c.x) / CELL)
+		var x1 := floori((bb.position.x + bb.size.x * c.y) / CELL)
+		if x1 >= x0: out.append_array([x0, z, x1 - x0 + 1, 1])
+	return out
+
 func _encher_giro(o: Dictionary) -> void:
+	if not o.has("ret"): o["ret"] = _corridas_poly(o)
 	var c: PackedInt32Array = o.ret
 	for i in range(0, c.size(), 4): grid.fill_solid_region(Rect2i(c[i], c[i + 1], c[i + 2], c[i + 3]), true)
 
@@ -287,6 +345,9 @@ func _janela_montar(centro: Vector2) -> void:
 				var g := r.grow(HASH_PAD)
 				if maxi(floori(g.position.x / HASH), h0.x) == cx and maxi(floori(g.position.y / HASH), h0.y) == cy: _encher(r.grow(MARGEM_GRADE))
 			for o: Dictionary in hash_giro.get(key, NO_RECTS):
+				var g: Rect2 = (o.bb as Rect2).grow(HASH_PAD)
+				if maxi(floori(g.position.x / HASH), h0.x) == cx and maxi(floori(g.position.y / HASH), h0.y) == cy: _encher_giro(o)
+			for o: Dictionary in hash_poly.get(key, NO_RECTS):
 				var g: Rect2 = (o.bb as Rect2).grow(HASH_PAD)
 				if maxi(floori(g.position.x / HASH), h0.x) == cx and maxi(floori(g.position.y / HASH), h0.y) == cy: _encher_giro(o)
 	janela_montagens += 1

@@ -7,6 +7,20 @@ var camada_mapa := 0
 var tampas: Array = []    # {node, poly, amostras: [[x, z, y da via]], oculta}: o relevo sobre um túnel
 var alturas := {}         # quem -> última altura do chão (o raio parte dela + RAIO_ACIMA)
 const RAIO_ACIMA := 2.5
+## O que tapa o herói: as partes convexas das edificações numa grade, o instante em que cada uma tapou alguém pela
+## última vez e quanto está recolhida (0..1), escrito na textura que o shader delas lê (um texel por edificação).
+const CEL_P := 32.0
+const LARG_OC := 128
+const SEGURA := 350           # ms: quem tapou há menos que isto segue recolhido (não pisca)
+const RAIOS_POR_QUADRO := 4
+const FAROL := [[0.0, 0], [3.5, 8], [8.0, 10]]   # m em volta do herói e quantos pontos em cada anel
+var partes: Array = []
+var grade_partes := {}
+var oculto := {}              # id -> [instante, quanto]
+var img_oc: Image
+var tex_oc: ImageTexture
+var alvos := PackedVector2Array()
+var vez := 0
 
 func build(layout: Dictionary) -> void:
 	camada_mapa = int(layout.get("camada_mapa", 1))
@@ -16,6 +30,7 @@ func build(layout: Dictionary) -> void:
 	for t in layout.get("tampas", []):
 		var no := mapa.get_node_or_null(String(t.no))
 		if no: tampas.append({"node": no, "poly": t.poly, "amostras": t.amostras, "oculta": false})
+	_edificacoes(layout.get("edificacoes", {}), mapa)
 	var ground := StaticBody3D.new()
 	ground.name = "Ground"
 	var plane := CollisionShape3D.new()
@@ -57,9 +72,108 @@ func definir_altura(key: int, y: float) -> void:
 	alturas[key] = y
 
 ## O que tapa o herói some: o relevo sobre o túnel (e o teto do tubo, e o topo dos portais) quando ele está lá
-## dentro. As edificações, quando vierem, entram aqui também.
-func see_through(_camera_at: Vector3, target: Vector3) -> void:
+## dentro, e as edificações entre a câmera e ele (ou a rua em volta dele), que se recolhem até 1,1 m do chão.
+## Com a câmera solta (modo deus) a cidade fica inteira.
+func see_through(camera_at: Vector3, target: Vector3, solta := false) -> void:
 	_tampas(target)
+	if partes.is_empty(): return
+	if not solta: _raios(camera_at, target)
+	_recolher(get_process_delta_time())
+
+func _edificacoes(dados: Dictionary, mapa: Node) -> void:
+	if dados.is_empty(): return
+	add_child((load(String(dados.cena)) as PackedScene).instantiate())
+	partes = dados.partes
+	for i in partes.size():
+		var bb: Rect2 = partes[i].bb
+		for y in range(floori(bb.position.y / CEL_P), floori(bb.end.y / CEL_P) + 1):
+			for x in range(floori(bb.position.x / CEL_P), floori(bb.end.x / CEL_P) + 1):
+				var k := Vector2i(x, y)
+				if not grade_partes.has(k): grade_partes[k] = []
+				grade_partes[k].append(i)
+	img_oc = Image.create(LARG_OC, ceili(float(dados.n) / LARG_OC) + 1, false, Image.FORMAT_R8)
+	tex_oc = ImageTexture.create_from_image(img_oc)
+	for no in get_node("Edificacoes/Visual").get_children():
+		((no as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("ocultos", tex_oc)
+		break   # o material é um só para todos os pedaços
+	for a in FAROL:
+		if int(a[1]) == 0: alvos.append(Vector2.ZERO)
+		for k in int(a[1]): alvos.append(Vector2.from_angle(TAU * (k + .5) / int(a[1])) * float(a[0]))
+	var solo := load(String(dados.solo)) as Texture2D
+	for no in mapa.get_node("Visual").get_children():
+		var m: Mesh = (no as MeshInstance3D).mesh
+		for s in m.get_surface_count():
+			var mat := m.surface_get_material(s) as ShaderMaterial
+			if mat and mat.resource_name == "terreno_v3":
+				mat.set_shader_parameter("solo", solo)
+				mat.set_shader_parameter("solo_tam", dados.tam)
+				return
+
+## Alguns raios por quadro, da câmera ao herói (sempre) e a pontos do chão em volta dele: a edificação cujo volume um
+## deles atravessa fica marcada. No plano, o trecho do raio dentro do convexo; nele, a altura do raio contra a da parte.
+func _raios(cam: Vector3, alvo: Vector3) -> void:
+	var agora := Time.get_ticks_msec()
+	var o := Vector2(cam.x, cam.z)
+	for r in RAIOS_POR_QUADRO:
+		var q := Vector2.ZERO
+		if r > 0:
+			vez = (vez + 1) % alvos.size()
+			q = alvos[vez]
+		var ya := alvo.y + (1.0 if r == 0 else .4)
+		var fim := Vector2(alvo.x, alvo.z) + q
+		var d := fim - o
+		var bb := Rect2(o, Vector2.ZERO).expand(fim)
+		var vistos := {}
+		var marcar := PackedInt32Array()
+		var dentro := false
+		for y in range(floori(bb.position.y / CEL_P), floori(bb.end.y / CEL_P) + 1):
+			for x in range(floori(bb.position.x / CEL_P), floori(bb.end.x / CEL_P) + 1):
+				for i in grade_partes.get(Vector2i(x, y), []):
+					if vistos.has(i): continue
+					vistos[i] = true
+					var P: Dictionary = partes[i]
+					if float(P.y1) < ya or not (P.bb as Rect2).intersects(bb, true): continue
+					var t := recorte(P, o, d, 0.0)
+					if t.x > t.y: continue
+					if r > 0 and t.y >= 1.0:   # o ponto cai dentro de uma edificação: não é rua, não interessa vê-lo
+						dentro = true
+						continue
+					if lerpf(cam.y, ya, t.y) < float(P.y1): marcar.append(int(P.id))
+		if dentro: continue
+		for id in marcar:
+			if oculto.has(id): oculto[id][0] = agora
+			else: oculto[id] = [agora, 0.0]
+
+## O trecho [t0, t1] de o + d·t (t em 0..1) dentro do convexo P inchado de folga (Cyrus-Beck); t0 > t1: não passa.
+static func recorte(P: Dictionary, o: Vector2, d: Vector2, folga: float) -> Vector2:
+	var t0 := 0.0
+	var t1 := 1.0
+	var n: PackedVector2Array = P.n
+	var c: PackedFloat32Array = P.d
+	for i in n.size():
+		var den := n[i].dot(d)
+		var num := c[i] + folga - n[i].dot(o)
+		if absf(den) < 1e-7:
+			if num < 0.0: return Vector2(1, 0)
+		elif den > 0.0: t1 = minf(t1, num / den)
+		else: t0 = maxf(t0, num / den)
+		if t0 > t1: return Vector2(1, 0)
+	return Vector2(t0, t1)
+
+func _recolher(dt: float) -> void:
+	if oculto.is_empty(): return
+	var agora := Time.get_ticks_msec()
+	var mudou := false
+	for id: int in oculto.keys():
+		var e: Array = oculto[id]
+		var para := 1.0 if agora - int(e[0]) < SEGURA else 0.0
+		if e[1] != para:
+			e[1] = move_toward(e[1], para, dt * 4.5)
+			var s := smoothstep(0.0, 1.0, float(e[1]))
+			img_oc.set_pixel(id % LARG_OC, id / LARG_OC, Color(s, 0, 0))
+			mudou = true
+		elif para == 0.0: oculto.erase(id)
+	if mudou: tex_oc.update(img_oc)
 
 ## Dentro do polígono da tampa e abaixo da via mais próxima + 4 m: a tampa some.
 func _tampas(alvo: Vector3) -> void:

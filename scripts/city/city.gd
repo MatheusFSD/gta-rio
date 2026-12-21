@@ -36,7 +36,7 @@ const RESPAWN_AFTER := 4.5
 const FONT := preload("res://assets/fonts/VT323-Regular.ttf")
 const TITLE_FONT := preload("res://assets/fonts/Bungee-Regular.ttf")
 const FIREARMS := ["pistol", "smg", "shotgun", "rifle"]
-const HINT := "WASD ANDAR   SHIFT CORRER   DIREITO MIRAR   ESQUERDO ATIRAR   R RECARREGAR   1-4 ARMAS   F KATANA   E CARRO   RODA ZOOM   G INVENCÍVEL   TAB MODO DEUS   ESC PAUSA"
+const HINT := "WASD ANDAR  SHIFT CORRER  DIR. MIRAR  ESQ. ATIRAR  R RECARREGAR  1-4 ARMAS  F KATANA  E CARRO  RODA ZOOM  G INVENCÍVEL  TAB MODO DEUS  ESC PAUSA"
 const HINT_DEUS := "WASD MOVER   SHIFT RÁPIDO   RODA OU +/- ZOOM   Q/E GIRAR   R/F INCLINAR   ARRASTAR: ESQUERDO MOVE, DIREITO GIRA   HOME VOLTA AO HERÓI   TAB OU ESC SAIR"
 ## Modo deus (Tab): a câmera se solta do herói e sobrevoa o mapa. O mundo segue rodando; o herói fica parado (o carro
 ## dele, freado) até a câmera voltar.
@@ -319,7 +319,7 @@ func _process(delta: float) -> void:
 	if deus: _update_camera_deus(delta)
 	else: _update_camera(delta)
 	_update_cursor(aim_position(), delta)
-	world.see_through(camera.global_position, Vector3(sim.player.p.x, .2 + chao_y, sim.player.p.y))
+	world.see_through(camera.global_position, Vector3(sim.player.p.x, .2 + chao_y, sim.player.p.y), deus)
 	_update_ui(delta)
 
 # ---------------------------------------------------------------- what is awake
@@ -546,7 +546,7 @@ func _build_ui() -> void:
 	title.text = "RIO DE JANEIRO"
 	title.position = Vector2(24, 16)
 	var sub := _label(ui, 20, Color("e9e4d6"))
-	sub.text = "PROTÓTIPO  ·  MAPA V3 (INFRAESTRUTURA)"
+	sub.text = "PROTÓTIPO  ·  MAPA V3 (VOLUMETRIA)"
 	sub.position = Vector2(26, 46)
 	score_label = _label(ui, 22, Color("e9e4d6"))
 	score_label.position = Vector2(26, 70)

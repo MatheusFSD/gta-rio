@@ -224,6 +224,25 @@ func _anexar(T: Dictionary, fwd: bool, s_ini := -1.0) -> void:
 		if fwd: s0 = clampf(s_ini, s0, s1)
 		else: s1 = clampf(s_ini, s0, s1)
 	var n := maxi(2, ceili((s1 - s0) / 2.0))
+	# Dentro do cruzamento a rota faz a curva pela pista (Bézier com o controle no encontro das duas faixas); em linha
+	# reta ela cortaria a esquina por cima da calçada, onde agora há edificações.
+	if rota.size() > 1:
+		var a := s0 if fwd else s1
+		var sg := 1.0 if fwd else -1.0
+		var p0 := rota[rota.size() - 1]
+		var d0 := (p0 - rota[rota.size() - 2]).normalized()
+		var p1: Vector2 = T.eixo.pos(a) + T.eixo.nrm(a) * (u * sg)
+		var d1: Vector2 = T.eixo.tang(a) * sg
+		var x: Variant = Geometry2D.line_intersects_line(p0, d0, p1, d1)
+		if x is Vector2 and ((x as Vector2) - p0).dot(d0) > .5 and (p1 - (x as Vector2)).dot(d1) > .5 and p0.distance_to(x) < 40.0 and p1.distance_to(x) < 40.0:
+			var y0 := ry[ry.size() - 1]
+			var y1: float = rede.y_em(T, a)
+			var l0 := rlim[rlim.size() - 1]
+			for k in range(1, 10):
+				var f := k / 10.0
+				rota.append(p0.lerp(x, f).lerp((x as Vector2).lerp(p1, f), f))
+				ry.append(lerpf(y0, y1, f))
+				rlim.append(minf(l0, float(sec.v)))
 	for k in n + 1:
 		var s := lerpf(s0, s1, float(k) / n) if fwd else lerpf(s1, s0, float(k) / n)
 		rota.append(T.eixo.pos(s) + T.eixo.nrm(s) * (u if fwd else -u))

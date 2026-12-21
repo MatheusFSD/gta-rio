@@ -752,6 +752,16 @@ func _agua() -> void:
 
 ## A estação (70 m de plataforma) não pode tampar uma rua que passa sob o trilho ou cruza em nível: procura o
 ## lugar livre mais perto (até 150 m) do ponto da planta; -1 se não houver.
+## Onde ficaram as plataformas das estações: [{p, t}] (para a volumetria não construir em cima).
+func plataformas() -> Array:
+	var out: Array = []
+	var F: Dictionary = rede.ferrovia
+	if F.is_empty(): return out
+	for e in PlanV2.ESTACOES:
+		var s := _vaga_estacao(F, clampf(F.eixo.projetar(Vector2(e.p[0], e.p[1])).x, 40.0, F.L - 40.0), F.L)
+		if s >= 0.0: out.append({"p": F.eixo.pos(s), "t": F.eixo.tang(s)})
+	return out
+
 func _vaga_estacao(F: Dictionary, s0: float, L: float) -> float:
 	for passo in range(0, 31):
 		for sinal in [1.0, -1.0]:

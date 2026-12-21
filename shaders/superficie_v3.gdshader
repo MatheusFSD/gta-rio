@@ -8,7 +8,14 @@ uniform float grao : hint_range(0.0, 0.3) = 0.07;
 uniform float escala_grao = 0.9;
 uniform float rugosidade : hint_range(0.0, 1.0) = 0.93;
 
+// O chão dos lotes (só no material do terreno): 1 m por texel, vermelho = classe (scripts/city/volumetria/gerador.gd).
+uniform sampler2D solo : filter_nearest, repeat_disable, hint_default_black;
+uniform vec2 solo_tam = vec2(0.0);
+const vec3 CORES[9] = { vec3(0.0), vec3(0.37, 0.47, 0.25), vec3(0.49, 0.475, 0.44), vec3(0.47, 0.375, 0.27), vec3(0.60, 0.57, 0.50),
+	vec3(0.34, 0.345, 0.35), vec3(0.62, 0.55, 0.39), vec3(0.57, 0.545, 0.49), vec3(0.42, 0.47, 0.27) };
+
 varying vec3 mundo;
+varying float plano;
 
 // Hash sem seno (estável com coordenadas de mundo grandes: sin() de argumentos ~10^6 varia entre drivers).
 float hash(vec2 p) {
@@ -24,14 +31,43 @@ float ruido(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
+int classe(ivec2 t) {
+	return int(texelFetch(solo, clamp(t, ivec2(0), ivec2(solo_tam) - 1), 0).r * 255.0 + 0.5);
+}
+
+// A classe que mais pesa entre os 4 texels em volta (pesos bilineares): a divisa sai reta na diagonal, sem degraus.
+int classe_em(vec2 p) {
+	vec2 q = p - 0.5;
+	ivec2 i = ivec2(floor(q));
+	vec2 f = fract(q);
+	int c[4] = { classe(i), classe(i + ivec2(1, 0)), classe(i + ivec2(0, 1)), classe(i + ivec2(1, 1)) };
+	float w[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
+	int m = c[0];
+	float pm = -1.0;
+	for (int a = 0; a < 4; a++) {
+		float s = 0.0;
+		for (int b = 0; b < 4; b++) if (c[b] == c[a]) s += w[b];
+		if (s > pm) { pm = s; m = c[a]; }
+	}
+	return m;
+}
+
 void vertex() {
 	mundo = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	plano = NORMAL.y;
 }
 
 void fragment() {
 	float n = ruido(mundo.xz * escala_grao) * 0.6 + ruido(mundo.xz * escala_grao * 4.3) * 0.4;
 	float m = ruido(mundo.xz * 0.045);
-	ALBEDO = COLOR.rgb * (1.0 + grao * (n - 0.5) * 2.0) * (0.96 + 0.08 * m);
+	vec3 cor = COLOR.rgb;
+	if (solo_tam.x > 0.0) {
+		// A divisa ondula um pouco (senão se vê a escada de 1 m dos texels); na encosta (rocha) o terreno fica como está.
+		vec2 torto = vec2(ruido(mundo.xz * 0.8), ruido(mundo.xz * 0.8 + 37.0)) - 0.5;
+		int k = classe_em(mundo.xz + torto * 0.6);
+		if (k > 0 && k < 9) cor = mix(cor, CORES[k] * (0.92 + 0.16 * m), smoothstep(0.62, 0.8, plano) * 0.92);
+	}
+	ALBEDO = cor * (1.0 + grao * (n - 0.5) * 2.0) * (0.96 + 0.08 * m);
 	ROUGHNESS = rugosidade;
 	SPECULAR = 0.25;
 }

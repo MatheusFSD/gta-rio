@@ -1,9 +1,10 @@
 # GTA Rio — protótipo
 
 Uma ilha fictícia inspirada no Rio de Janeiro (cerca de 3 × 2 km, 3,8 km² de terra) com as mecânicas do **Hard Boyled**
-trazidas para cá. O mapa em uso é o **V3**: só a infraestrutura (relevo, vias com greide, calçadas, cruzamentos, pontes,
-viadutos, túneis, ferrovia, água e sinalização). Edificações, gangues e pedestres voltam depois que a infraestrutura for
-aprovada. Abra `project.godot` no Godot 4.7 e aperte **F5**, ou use `Jogar.cmd`.
+trazidas para cá. O mapa em uso é o **V3**: a infraestrutura (relevo, vias com greide, calçadas, cruzamentos, pontes,
+viadutos, túneis, ferrovia, água e sinalização) e, sobre ela, a **volumetria urbana** (Etapa 2): ≈ 4.100 edificações em
+volumes simples, sem fachada, com densidade, altura, lotes e recuos próprios de cada bairro. Gangues e pedestres ainda não
+voltaram. Abra `project.godot` no Godot 4.7 e aperte **F5**, ou use `Jogar.cmd`.
 
 > O mapa antigo (880 × 610 m em faixas de distritos: `city_layout.gd`, `city_favela.gd`, `city_leste.gd`, `city_ilha.gd`,
 > `city_centro.gd`, `city_plan.gd`) foi **apagado** em 20/12/2026. Ruas fixas, quadras retangulares, duas ligações sobre o
@@ -43,6 +44,29 @@ Cor de vértice no renderizador Compatibility: ela chega ao `ShaderMaterial` já
 guardada em sRGB (a conversão dupla deixava o asfalto preto). Paleta e shaders em `shaders/superficie_v3.gdshader` e
 `shaders/agua_v3.gdshader`.
 
+## A volumetria urbana (Etapa 2)
+Código em `scripts/city/volumetria/`. A infraestrutura não é tocada: o bake do mapa grava `assets/mapa_v3/contexto.dat` (vias,
+cruzamentos, terreno, quadras, bairros, só em dados) e a volumetria sai dele em ≈ 15 s, com cache próprio
+(`edificacoes.scn`, `edificacoes.dat`, `solo.res`, `edificacoes.json`).
+
+1. `restricoes.gd`: onde não se constrói (via com calçada, cruzamento, trilho, túnel, relevo, água, praia, pista, reservas).
+2. `especiais.gd`: Central do Brasil, terminal de ônibus, Praça XV, Campo de Santana, estádio, refinaria, aeroporto, praças...
+3. `loteamento.gd`: quadra − restrições → lotes com frente para a rua, em fileiras de costas uma para a outra.
+4. `perfis.gd` + `campos.gd`: os parâmetros de cada bairro (altura, taxa de ocupação, testada, recuos, pesos das tipologias),
+   as centralidades (gaussianas), o ruído e a transição suave entre bairros vizinhos.
+5. `tipologias.gd` (alinhado, escalonado, pátio, embasamento e torre, lâmina, casas, sobrados, vilas, galpões, sítios...) e
+   `favela.gd` (Poisson Disk + Voronoi, vielas, casas na curva de nível).
+6. `gerador.gd`: orquestra e confere cada edificação (contida no lote, sem invadir nem sobrepor, terreno viável, esbeltez); se
+   não cabe, encolhe, baixa ou deixa o lote vago.
+7. `malha_volumes.gd` (malha e colisão por pedaço de 128 m, mais as partes convexas da simulação e da câmera), `solo.gd` (o
+   chão dos lotes: 1 m por texel, lido pelo shader do terreno), `validacao_vol.gd` (19 verificações, `.qa/validacao_vol.txt`).
+
+**Para mexer num bairro**: mudar o perfil em `perfis.gd`, subir `VERSAO` em `volumetria.gd` e rodar
+`tests/volumetria_bake.gd` (ou só abrir o jogo). `edificacoes.json` tem um registro por edificação (id, bairro, lote,
+tipologia, posição, rotação, pegada, dimensões, pavimentos, rua da frente, recuos, semente, volumes) para fachadas,
+interiores e propriedades. As edificações entre a câmera e o herói se recolhem a 1,1 m do chão (`city_world.gd`,
+`shaders/volumetria.gdshader`); no modo deus a cidade fica inteira. `GTA_SEM_EDIFICACOES=1` abre o mapa sem elas.
+
 ## O que veio do Hard Boyled (`scripts/core`)
 - `simulation.gd`: regras de movimento, fôlego, mira, armas, katana, balas, IA (patrulha, visão, reação, perseguição com A*), civis, gore.
 - `actor_visual.gd`, `body_parts.gd`, `detective_animation.gd`, `detective_coat.gd`: personagens, animações, desmembramento, sobretudo.
@@ -56,9 +80,9 @@ Mudanças nesses arquivos: em `actor_visual.gd`, o sobretudo virou opcional (`we
 ## O jogo (`scripts/city`)
 - `city.gd`: câmera de cima, modo deus, controles, HUD, minimapa, morte e renascimento.
 - `city_sim.gd`: a simulação do Hard Boyled sobre o layout do V3, com 6 pontos de vida e regeneração; a grade de A* é uma
-  janela em volta do herói (o mapa inteiro em células de 0,8 m seria grande demais).
+  janela em volta do herói (o mapa inteiro em células de 0,8 m seria grande demais). As edificações entram como convexos.
 - `city_world.gd`: carrega a cena do mapa, a altura do chão por raio contra a colisão do mapa (`chao`), a tampa dos túneis
-  que some com o herói lá dentro e os limites do mundo.
+  que some com o herói lá dentro, as edificações que se recolhem para não o tapar e os limites do mundo.
 - `city_minimap.gd`: o radar desenhado de `layout.minimap` numa malha só.
 - `city_driving.gd`, `city_car.gd`: os carros (ver **Carros**).
 
@@ -66,7 +90,7 @@ O protagonista é `HERO_MODEL` em `city.gd` (atual: `tenant`). Use `"hero"` para
 
 ## Modelos prontos para as edificações (ainda fora do mapa)
 Modelados por código no Blender (`art/blender/`, com `.gdignore`; peças comuns em `kit.py`, exportação com atlas: 2 superfícies
-por modelo, desenhadas por `shaders/atlas.gdshader`). Entram no mapa só na etapa das edificações.
+por modelo, desenhadas por `shaders/atlas.gdshader`). Podem substituir volumes da maquete nas próximas etapas.
 
 - **Casas do subúrbio** (`casas_suburbio.py` → `assets/houses/`, com `casas.json`: pegada, portão e alturas): `casa_01` a
   `casa_08` (quatro águas, varanda de arcos, chalé, alpendre, bangalô, sobrado com garagem, casa de laje, art déco).
@@ -98,6 +122,9 @@ o ângulo do volante é limitado pela aceleração lateral (`LAT_ACCEL`): devaga
 |---|---|---|
 | `tests/mapa_v3_bake.gd` | headless, ≈ 70 s | gera o mapa V3, regrava o cache e a validação (30 verificações, `.qa/validacao_v3.txt`) |
 | `tests/mapa_v3_drive.gd` | headless, `--fixed-fps 60`, ≈ 2 min | volta de carro de 4 km pela ilha com piloto automático (10 verificações) |
+| `tests/volumetria_bake.gd` | headless, ≈ 15 s | refaz só as edificações, com a validação geométrica (19 verificações) e as quantidades por bairro |
+| `tests/volumetria_test.gd` | headless, `--fixed-fps 60`, ≈ 10 s | desenho, física, simulação e câmera com as mesmas paredes; ruas livres; carro contra fachada |
+| `tests/capture_volumetria.gd` | com janela, ≈ 30 s | a ilha, cada bairro e a câmera do jogo em `.qa/vol_*.png` (`GTA_VISTAS=a,b` limita) |
 | `tests/plan_validation_v2.gd` | headless, ≈ 30 s | valida a planta e a reprodutibilidade |
 | `tests/plan_mestre_v3.gd` | com janela, ≈ 1 min | planta V3 vista de cima em `.qa/plano_mestre_v3.png` |
 | `tests/capture_v3.gd` | com janela | vistas do mapa em `.qa/v3_*.png` (`GTA_VISTAS=a,b` limita) |

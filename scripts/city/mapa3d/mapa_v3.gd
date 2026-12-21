@@ -11,10 +11,12 @@ const Rede = preload("res://scripts/city/mapa3d/rede3d.gd")
 const Terreno = preload("res://scripts/city/mapa3d/terreno3d.gd")
 const Construtor = preload("res://scripts/city/mapa3d/construtor.gd")
 const Malha = preload("res://scripts/city/mapa3d/malha.gd")
+const Contexto = preload("res://scripts/city/volumetria/contexto.gd")
+const Volumetria = preload("res://scripts/city/volumetria/volumetria.gd")
 const SUPERFICIE := preload("res://shaders/superficie_v3.gdshader")
 const AGUA := preload("res://shaders/agua_v3.gdshader")
 
-const VERSAO := 1
+const VERSAO := 3
 const DIR := "res://assets/mapa_v3/"
 const CENA := DIR + "mapa_v3.scn"
 const DADOS := DIR + "layout.dat"
@@ -27,8 +29,14 @@ const CARROS := [["barra", "sedan", 0], ["barra", "taxi", 0], ["serra", "wagon",
 	["centro", "taxi", 0], ["porto", "wagon", 0], ["copacabana", "hatch", 2], ["ipanema", "police", 0], ["botafogo", "sedan", 1],
 	["industrial", "cruiser", 2], ["periferia", "hatch", 0], ["urca", "sedan", 2], ["aeroporto", "police", 0]]
 
-## O layout do mapa V3 para a simulação (gera e salva a cena se preciso).
+## O layout do mapa V3 para a simulação (gera e salva a cena se preciso), com as edificações da volumetria (Etapa 2:
+## scripts/city/volumetria), que têm o próprio cache: "edificacoes" = {cena, solo, partes convexas...}.
 static func layout() -> Dictionary:
+	var L := _infraestrutura()
+	if not OS.has_environment("GTA_SEM_EDIFICACOES"): L["edificacoes"] = Volumetria.dados(VERSAO)   # (sem elas: só para comparar em testes)
+	return L
+
+static func _infraestrutura() -> Dictionary:
 	if FileAccess.file_exists(DADOS) and ResourceLoader.exists(CENA):
 		var f := FileAccess.open(DADOS, FileAccess.READ)
 		var L: Variant = f.get_var()
@@ -84,12 +92,14 @@ static func assar() -> Dictionary:
 	f.store_var(L)
 	f.close()
 	_exportar_quadras(d)
+	Volumetria.gravar_contexto(Contexto.extrair(d, rede, ter, Vector2(L.start[0], L.start[1]), cons.plataformas()))
 	t = _marca(tempos, "layout", t)
 	return {"layout": L, "d": d, "rede": rede, "terreno": ter, "construtor": cons, "malha": m, "tempos": tempos}
 
 # ------------------------------------------------------------------------------------------- materiais
 static func _materiais(ter) -> Dictionary:
 	var terreno := ShaderMaterial.new()
+	terreno.resource_name = "terreno_v3"   # city_world.gd acha por este nome e lhe dá o chão dos lotes
 	terreno.shader = SUPERFICIE
 	terreno.set_shader_parameter("grao", .09)
 	terreno.set_shader_parameter("escala_grao", .7)
