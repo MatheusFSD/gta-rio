@@ -19,7 +19,10 @@ const VISTAS := {
 	"praia": {"pos": Vector3(2300, 70, 1700), "alvo": Vector3(2380, 0, 1600)},
 	"estacao": {"pos": Vector3(2440, 50, 640), "alvo": Vector3(2440, 6, 568)},
 	"trem_perto": {"pos": Vector3(2400, 22, 600), "alvo": Vector3(2440, 6, 565)},
-	"lagoa": {"pos": Vector3(1850, 160, 1700), "alvo": Vector3(1850, 0, 1470)}}
+	"lagoa": {"pos": Vector3(1850, 160, 1700), "alvo": Vector3(1850, 0, 1470)},
+	"esquina_arterial": {"orto": 160.0, "pos": Vector3(2618, 400, 1470)},
+	"esquina_local": {"orto": 160.0, "pos": Vector3(1594, 400, 1563)},
+	"esquina_coletora": {"orto": 160.0, "pos": Vector3(2037, 400, 152)}}
 
 func _initialize() -> void:
 	city = (load("res://scenes/city.tscn") as PackedScene).instantiate()

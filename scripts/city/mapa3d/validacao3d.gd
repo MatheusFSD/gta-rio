@@ -71,10 +71,11 @@ static func validar(r: Dictionary, arquivo := "res://.qa/validacao_v3.txt") -> D
 		txt_r += " %s %d (pior R %.1f m < %.1f m em %s: %.0f km/h em vez de %.0f)" % [c, abaixo[c], pior[c][0], pior[c][1],
 			(pior[c][2] as Vector2).round(), pior[c][3], pior[c][4]]
 	# Vias rápidas (expressa, ponte, túnel) sem exceção; nas urbanas, as curvas fechadas da planta junto às junções
-	# ficam com velocidade de projeto reduzida v = √(a·R), limitadas a 2% dos trechos.
+	# ficam com velocidade de projeto reduzida v = √(a·R), limitadas a 3% dos trechos (as esquinas de 35° a 120° da
+	# planta, que eram junções com bico, viraram curvas com o maior raio que cabe e entram nesta conta).
 	var graves := 0
 	for c in ["expressa", "ponte", "tunel"]: graves += int(abaixo.get(c, 0))
-	ck.call("GEOMETRIA raio mínimo (R ≥ v²/a)", graves == 0 and total_r <= rede.trechos.size() * .02,
+	ck.call("GEOMETRIA raio mínimo (R ≥ v²/a)", graves == 0 and total_r <= rede.trechos.size() * .03,
 		"%d em vias rápidas; %d curvas urbanas da planta com velocidade reduzida:%s" % [graves, total_r, txt_r if txt_r != "" else " nenhuma"])
 
 	# --- Greides: o perfil de cada trecho contra a rampa máxima da classe.

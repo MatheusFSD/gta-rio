@@ -159,10 +159,11 @@ func projetar(p: Vector2, a := -INF, b := INF) -> Vector2:
 
 ## Concordância horizontal: cada vértice interno do polígono de controle vira um arco circular de raio `raio`
 ## (o mínimo da classe, R = v²/a) tangente aos dois lados, T = R·tan(θ/2) de cada lado do vértice; se os lados
-## são curtos (T > 45% do menor), o raio cai para o que cabe. A Catmull-Rom passa depois pelos pontos do arco.
+## são curtos, o raio cai para o que cabe (ver _tangentes). A Catmull-Rom passa depois pelos pontos do arco.
 static func concordar(c: PackedVector2Array, raio: float) -> PackedVector2Array:
 	var out := PackedVector2Array([c[0]])
 	var n := c.size()
+	var tg := _tangentes(c, raio)
 	for i in range(1, n - 1):
 		var P := c[i]
 		var din := P - c[i - 1]
@@ -177,10 +178,10 @@ static func concordar(c: PackedVector2Array, raio: float) -> PackedVector2Array:
 		if th < .002:
 			if P.distance_to(out[out.size() - 1]) > .2: out.append(P)
 			continue
-		# Tangente: a do raio mínimo ou a que desvia até DESVIO_MAX do vértice (e = T·tan(θ/4)), a maior das duas,
-		# limitada a meio lado. Nos vértices suaves das curvas já desenhadas a concordância usa o maior raio que cabe
-		# (não concentra a curva em arcos curtos de raio mínimo); nos cantos, o raio mínimo da classe.
-		var T := minf(maxf(raio * tan(th * .5), DESVIO_MAX / tan(th * .25)), .5 * minf(li, lo))
+		var T: float = tg[i]
+		if T < .05:
+			if P.distance_to(out[out.size() - 1]) > .2: out.append(P)
+			continue
 		var R := T / tan(th * .5)
 		var A := P - din * T
 		var sgn := signf(din.cross(dout))
@@ -194,6 +195,48 @@ static func concordar(c: PackedVector2Array, raio: float) -> PackedVector2Array:
 	if c[n - 1].distance_to(out[out.size() - 1]) > .2: out.append(c[n - 1])
 	else: out[out.size() - 1] = c[n - 1]
 	return out
+
+## A tangente T de cada vértice interno (a mesma dos dois lados: o arco é circular), dividindo cada lado entre os
+## dois vértices dele (T(i) + T(i+1) ≤ lado):
+##  1. o necessário: a tangente do raio mínimo da classe, R·tan(θ/2). Se o lado não comporta os dois, ele é dividido
+##     na proporção do necessário de cada um: a quina de 90° fica com quase todo o lado, o vértice quase reto vizinho
+##     (que precisa de pouco) com o resto. Antes era meio lado para cada um, e a quina com lados curtos virava bico;
+##  2. a sobra: até a tangente que desvia DESVIO_MAX do vértice (e = T·tan(θ/4)), que nas curvas já desenhadas espalha
+##     a curvatura pelo maior raio que cabe, com metade da folga de cada lado.
+## As pontas do trecho (os nós dos cruzamentos) guardam até 8 m (no máximo 40% do lado) para o portal.
+static func _tangentes(c: PackedVector2Array, raio: float) -> PackedFloat32Array:
+	var n := c.size()
+	var lado := PackedFloat32Array()
+	lado.resize(n - 1)
+	for i in n - 1: lado[i] = c[i].distance_to(c[i + 1])
+	var nec := PackedFloat32Array()
+	var quer := PackedFloat32Array()
+	nec.resize(n)
+	quer.resize(n)
+	for i in range(1, n - 1):
+		if lado[i - 1] < 1e-3 or lado[i] < 1e-3: continue
+		var th := absf((c[i] - c[i - 1]).angle_to(c[i + 1] - c[i]))
+		if th < .002: continue
+		nec[i] = raio * tan(th * .5)
+		quer[i] = maxf(nec[i], DESVIO_MAX / tan(th * .25))
+	nec[0] = minf(8.0, .4 * lado[0])
+	nec[n - 1] = minf(8.0, .4 * lado[n - 2])
+	var T := PackedFloat32Array()
+	T.resize(n)
+	for i in range(1, n - 1):
+		if quer[i] <= 0.0: continue
+		var t := nec[i]
+		for j in [i - 1, i]:   # o lado de trás (i-1, i) e o da frente (i, i+1)
+			var outro: float = nec[j] if j == i - 1 else nec[i + 1]
+			if nec[i] + outro > lado[j]: t = minf(t, lado[j] * nec[i] / (nec[i] + outro))
+		T[i] = t
+	var T1 := T.duplicate()   # a folga sai da etapa 1 para todos: numa curva de vértices iguais, tangentes iguais
+	for i in range(1, n - 1):
+		if quer[i] <= T1[i]: continue
+		var folga_a: float = lado[i - 1] - T1[i] - (nec[0] if i == 1 else T1[i - 1])
+		var folga_b: float = lado[i] - T1[i] - (nec[n - 1] if i == n - 2 else T1[i + 1])
+		T[i] += maxf(0.0, minf(quer[i] - T1[i], .5 * minf(folga_a, folga_b)))
+	return T
 
 ## A polilinha (retas e arcos densos) reamostrada por comprimento de arco em passos iguais (≤ `passo`) do começo ao
 ## fim: com os pontos de controle igualmente espaçados em todo o eixo, a Catmull-Rom centrípeta não cria picos de

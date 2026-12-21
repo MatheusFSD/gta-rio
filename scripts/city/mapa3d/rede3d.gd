@@ -2,7 +2,8 @@ extends RefCounted
 ## A rede viária em 3D a partir do grafo da planta V3 (Etapas 2 a 6 e 8 da infraestrutura).
 ##
 ## Grafo G = (V, E). Trecho: a cadeia de arestas entre dois vértices que não são "passantes" (um vértice de
-## grau 2 entre arestas da mesma classe, largura e nível, com deflexão < 35° é só um ponto do eixo). Cada trecho
+## grau 2 entre arestas da mesma classe, largura e nível, com deflexão < 120° é só um ponto do eixo: a quina vira
+## curva pela concordância do eixo, com o raio mínimo da classe ou o maior que couber). Cada trecho
 ## tem eixo (eixo.gd), seção (secoes.gd), portais nas duas pontas, perfil vertical Y(s) e faixas de estrutura.
 ## Cruzamento: entidade própria em cada vértice de ponta: braços ordenados pelo ângulo, portais (onde a fita
 ## do trecho começa), filetes de meio-fio d = R·cot(φ/2) e um plano Y = H + G·(p - nó) com |G| limitado pela
@@ -21,7 +22,7 @@ const Geo = preload("res://scripts/city/planning/geo.gd")
 const Eixo = preload("res://scripts/city/mapa3d/eixo.gd")
 const Secoes = preload("res://scripts/city/mapa3d/secoes.gd")
 
-const ANGULO_PASSANTE := 35.0
+const ANGULO_PASSANTE := 120.0   # graus; acima disso (grampo) o vértice continua sendo junção
 const PASSO_PERFIL := 5.0
 const DENSO := .5
 const RECUO_FAIXA := 1.4      # m da boca do cruzamento ao começo da faixa de pedestres
