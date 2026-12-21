@@ -1,7 +1,7 @@
 extends Node3D
-## GTA-style test city: a few blocks of boxes, pedestrians, two gangs and a protagonist that moves,
-## aims and shoots with the Hard Boyled rules (scripts/core). The simulation owns every rule; this
-## node reads input, draws the actors, follows with the camera and shows the HUD.
+## O jogo no mapa V3 (scripts/city/mapa3d): o protagonista anda, mira e atira com as regras do Hard Boyled
+## (scripts/core) e dirige os carros parados. A simulação tem todas as regras; este nó lê a entrada, desenha os
+## atores, segue com a câmera (ou a solta no modo deus, Tab) e mostra o HUD.
 const CitySim = preload("res://scripts/city/city_sim.gd")
 const CityWorld = preload("res://scripts/city/city_world.gd")
 const Minimap = preload("res://scripts/city/city_minimap.gd")
@@ -36,6 +36,14 @@ const RESPAWN_AFTER := 4.5
 const FONT := preload("res://assets/fonts/VT323-Regular.ttf")
 const TITLE_FONT := preload("res://assets/fonts/Bungee-Regular.ttf")
 const FIREARMS := ["pistol", "smg", "shotgun", "rifle"]
+const HINT := "WASD ANDAR   SHIFT CORRER   DIREITO MIRAR   ESQUERDO ATIRAR   R RECARREGAR   1-4 ARMAS   F KATANA   E CARRO   RODA ZOOM   G INVENCÍVEL   TAB MODO DEUS   ESC PAUSA"
+const HINT_DEUS := "WASD MOVER   SHIFT RÁPIDO   RODA OU +/- ZOOM   Q/E GIRAR   R/F INCLINAR   ARRASTAR: ESQUERDO MOVE, DIREITO GIRA   HOME VOLTA AO HERÓI   TAB OU ESC SAIR"
+## Modo deus (Tab): a câmera se solta do herói e sobrevoa o mapa. O mundo segue rodando; o herói fica parado (o carro
+## dele, freado) até a câmera voltar.
+const DEUS_DIST := Vector2(8.0, 4500.0)   # distância da câmera ao ponto olhado, m
+const DEUS_INCL := Vector2(20.0, 89.0)    # inclinação da câmera, graus (90 = de cima)
+const CEU := Color("9cc9e8")
+const MAR_AO_LONGE := Color("5896b6")     # o fundo visto do alto: o mar continua além da borda da água do mapa
 
 var sim: CitySim
 var world: CityWorld
@@ -67,6 +75,14 @@ var minimap: Control
 var god_label: Label
 var prompt_label: Label
 var cars: CityDriving
+var ambiente: Environment
+var sol: DirectionalLight3D
+var deus := false
+var deus_foco := Vector3.ZERO   # o ponto do chão para onde a câmera solta olha
+var deus_dist := 25.0
+var deus_alvo_dist := 25.0
+var deus_yaw := 0.0             # 0 = olhando para o norte
+var deus_incl := 63.0
 
 func _ready() -> void:
 	sim = CitySim.new()
@@ -93,7 +109,7 @@ func _ready() -> void:
 	effects.name = "Effects"
 	add_child(effects)
 	effects.setup(camera, sim)
-	if world.v3: effects.chao = func(_p: Vector2) -> float: return chao_y
+	effects.chao = func(_p: Vector2) -> float: return chao_y
 	sound = SoundBoard.new()
 	add_child(sound)
 	_setup_cursor()
@@ -108,7 +124,7 @@ func _setup_environment() -> void:
 	var holder := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("9cc9e8")
+	env.background_color = CEU
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("d5dceb")
 	env.ambient_light_energy = .35
@@ -118,6 +134,7 @@ func _setup_environment() -> void:
 	env.fog_light_color = Color("b9d3e6")
 	env.fog_density = .0025
 	holder.environment = env
+	ambiente = env
 	add_child(holder)
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
@@ -128,6 +145,7 @@ func _setup_environment() -> void:
 	sun.shadow_bias = .05
 	sun.directional_shadow_max_distance = 75.0
 	add_child(sun)
+	sol = sun
 
 func _spawn_actors() -> void:
 	var hero := ActorVisual.new()
@@ -161,10 +179,10 @@ func respawn() -> void:
 	hit_stop = 0.0
 	hurt_flash = 0.0
 	alerted_before.clear()
-	if world.v3:   # de volta ao começo: o raio da altura do chão parte da calçada do começo
-		world.alturas.clear()
-		chao_y = float(sim.layout.get("inicio_y", 0.0))
-		world.definir_altura(0, chao_y)
+	# De volta ao começo: o raio da altura do chão parte da calçada do começo.
+	world.alturas.clear()
+	chao_y = float(sim.layout.get("inicio_y", 0.0))
+	world.definir_altura(0, chao_y)
 	for i in actors.size():
 		var visual = actors[i]
 		visual.visible = true
@@ -201,6 +219,12 @@ func select_firearm(index: int) -> void:
 	_show_hero_weapon()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_TAB:
+		alternar_deus()
+		return
+	if deus:
+		_input_deus(event)
+		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: zoom_target = clampf(zoom_target * .9, ZOOM_MIN, ZOOM_MAX)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: zoom_target = clampf(zoom_target / .9, ZOOM_MIN, ZOOM_MAX)
@@ -231,6 +255,8 @@ func _held(a: Key, b: Key) -> bool:
 func _physics_process(dt: float) -> void:
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): fire_armed = true
 	var movement := Vector2(float(_held(KEY_D, KEY_RIGHT)) - float(_held(KEY_A, KEY_LEFT)), float(_held(KEY_S, KEY_DOWN)) - float(_held(KEY_W, KEY_UP)))
+	var maos := not deus   # no modo deus as teclas e o mouse são da câmera
+	if deus: movement = Vector2.ZERO
 	var aim := aim_position()
 	var held := hit_stop > 0.0
 	hit_stop = maxf(0.0, hit_stop - dt)
@@ -240,13 +266,13 @@ func _physics_process(dt: float) -> void:
 	var frozen := sim.state == "paused"
 	var in_car: bool = sim.player.get("in_car", false)
 	# In a car WASD drive (W gas, S brake/reverse, A/D steer, Space handbrake); on foot they walk.
-	cars.update(dt, -movement.y if in_car else 0.0, -movement.x if in_car else 0.0, in_car and Input.is_physical_key_pressed(KEY_SPACE), frozen or sim.state != "playing")
+	cars.update(dt, -movement.y if in_car else 0.0, -movement.x if in_car else 0.0, in_car and (deus or Input.is_physical_key_pressed(KEY_SPACE)), frozen or sim.state != "playing")
 	in_car = sim.player.get("in_car", false)
 	if not held:
 		sim.update(world_dt, {"move": Vector2.ZERO if in_car else movement, "aim": aim,
-			"aiming": Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not in_car, "sprint": Input.is_physical_key_pressed(KEY_SHIFT) and not in_car,
-			"attack": fire_armed and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not in_car,
-			"reload": Input.is_physical_key_pressed(KEY_R) and sim.state == "playing" and not in_car})
+			"aiming": maos and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not in_car, "sprint": maos and Input.is_physical_key_pressed(KEY_SHIFT) and not in_car,
+			"attack": maos and fire_armed and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not in_car,
+			"reload": maos and Input.is_physical_key_pressed(KEY_R) and sim.state == "playing" and not in_car})
 	sound.set_time(clampf(world_scale, DEATH_SLOW, 1.0))   # a hit stop holds the pitch
 	sound.follow_reload(sim.player, sim.weapon)
 	sound.advance(world_dt, sim.player, sim.state == "playing" and not in_car)
@@ -284,13 +310,14 @@ func _process(delta: float) -> void:
 		if sim.civilians[i].get("dormant", false): continue
 		guests[i].sync(sim.civilians[i], vdt, frozen)
 		guests[i].position.y = world.lift(10000 + i, sim.civilians[i].p)
-	if world.v3:   # o relevo: câmera, mira e efeitos acompanham a altura do chão do herói (ou do carro dele)
-		if cars.driving:
-			chao_y = cars.driving.global_position.y - CAR_BASE
-			world.definir_altura(0, chao_y)
-		else: chao_y = actors[0].position.y
+	# O relevo: câmera, mira e efeitos acompanham a altura do chão do herói (ou do carro dele).
+	if cars.driving:
+		chao_y = cars.driving.global_position.y - CAR_BASE
+		world.definir_altura(0, chao_y)
+	else: chao_y = actors[0].position.y
 	effects.update(vdt, frozen)
-	_update_camera(delta)
+	if deus: _update_camera_deus(delta)
+	else: _update_camera(delta)
 	_update_cursor(aim_position(), delta)
 	world.see_through(camera.global_position, Vector3(sim.player.p.x, .2 + chao_y, sim.player.p.y))
 	_update_ui(delta)
@@ -356,7 +383,7 @@ func aim_position() -> Vector2:
 	return Vector2(hit.x, hit.z) if hit != null else sim.player.p
 
 var drive_pull := 1.0
-var chao_y := 0.0               # altura do chão do herói (mapa V3; 0 nos planos)
+var chao_y := 0.0               # altura do chão do herói (o relevo do mapa)
 const CAR_BASE := .4            # do centro do carro ao chão, parado
 var world_scale := 1.0          # the world clock on the last tick: 0 in a hit stop, slowed as he dies
 var tick := 0
@@ -379,6 +406,88 @@ func _update_camera(dt: float, snap := false) -> void:
 	focus = target if snap else focus.lerp(target, 1.0 - exp(-6.0 * dt))
 	camera.position = focus + CAMERA_OFFSET * zoom * drive_pull
 	camera.look_at(focus + Vector3(0, .8, 0))
+
+# ---------------------------------------------------------------- modo deus
+
+## Liga ou desliga a câmera solta. Ao ligar ela parte de onde a câmera do jogo está; ao desligar volta ao herói, e a
+## neblina, o alcance da câmera e a sombra voltam aos valores do jogo.
+func alternar_deus() -> void:
+	deus = not deus
+	if deus:
+		deus_foco = focus
+		deus_dist = (CAMERA_OFFSET * zoom * drive_pull).length()
+		deus_alvo_dist = deus_dist
+		deus_yaw = 0.0
+		deus_incl = rad_to_deg(atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z))
+		return
+	camera.near = .5
+	camera.far = 400.0
+	ambiente.fog_density = .0025
+	ambiente.background_color = CEU
+	ambiente.fog_sky_affect = 1.0
+	sol.directional_shadow_max_distance = 75.0
+	minimap.foco_livre = Vector2.INF
+	minimap.alcance_livre = 0.0
+	_update_camera(1.0, true)
+
+## Para onde a câmera solta olha, no chão, e a direita dela.
+func _deus_frente() -> Vector3:
+	return Vector3(-sin(deus_yaw), 0, -cos(deus_yaw))
+
+func _deus_direita() -> Vector3:
+	return Vector3(cos(deus_yaw), 0, -sin(deus_yaw))
+
+func _input_deus(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: deus_alvo_dist = clampf(deus_alvo_dist * .85, DEUS_DIST.x, DEUS_DIST.y)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: deus_alvo_dist = clampf(deus_alvo_dist / .85, DEUS_DIST.x, DEUS_DIST.y)
+	elif event is InputEventMouseMotion:
+		var m := event as InputEventMouseMotion
+		if m.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+			deus_yaw -= m.relative.x * .006
+			deus_incl = clampf(deus_incl + m.relative.y * .25, DEUS_INCL.x, DEUS_INCL.y)
+		elif m.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			# Arrastar o chão: o ponto sob o cursor acompanha o mouse (na tela de cima, a escala é a do ponto olhado).
+			var s := 2.0 * deus_dist * tan(deg_to_rad(camera.fov) * .5) / get_viewport().get_visible_rect().size.y
+			deus_foco -= (_deus_direita() * m.relative.x - _deus_frente() * m.relative.y / sin(deg_to_rad(deus_incl))) * s
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_ESCAPE: alternar_deus()
+			KEY_HOME: deus_foco = Vector3(sim.player.p.x, chao_y, sim.player.p.y)
+
+## A câmera solta: WASD move (mais rápido quanto mais alta), Q/E gira, R/F inclina, +/- e a roda aproximam.
+func _update_camera_deus(dt: float) -> void:
+	var mov := Vector2(float(_held(KEY_D, KEY_RIGHT)) - float(_held(KEY_A, KEY_LEFT)), float(_held(KEY_S, KEY_DOWN)) - float(_held(KEY_W, KEY_UP)))
+	deus_yaw += (float(_held(KEY_Q, KEY_COMMA)) - float(_held(KEY_E, KEY_PERIOD))) * 1.6 * dt
+	deus_incl = clampf(deus_incl + (float(_held(KEY_R, KEY_PAGEUP)) - float(_held(KEY_F, KEY_PAGEDOWN))) * 45.0 * dt, DEUS_INCL.x, DEUS_INCL.y)
+	var afasta := float(_held(KEY_MINUS, KEY_KP_SUBTRACT)) - float(_held(KEY_EQUAL, KEY_KP_ADD))
+	if afasta != 0.0: deus_alvo_dist = clampf(deus_alvo_dist * exp(afasta * 1.5 * dt), DEUS_DIST.x, DEUS_DIST.y)
+	deus_dist = exp(lerpf(log(deus_dist), log(deus_alvo_dist), 1.0 - exp(-10.0 * dt)))
+	var vel := maxf(deus_dist, 10.0) * (3.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
+	if mov != Vector2.ZERO: deus_foco += (_deus_direita() * mov.x - _deus_frente() * mov.y).normalized() * vel * dt
+	var area: Rect2 = sim.bounds.grow(600.0)
+	deus_foco.x = clampf(deus_foco.x, area.position.x, area.end.x)
+	deus_foco.z = clampf(deus_foco.z, area.position.y, area.end.y)
+	deus_foco.y = lerpf(deus_foco.y, _chao_alto(Vector2(deus_foco.x, deus_foco.z), deus_foco.y), 1.0 - exp(-4.0 * dt))
+	var inc := deg_to_rad(deus_incl)
+	camera.position = deus_foco + Vector3(sin(deus_yaw) * cos(inc), sin(inc), cos(deus_yaw) * cos(inc)) * deus_dist
+	camera.look_at(deus_foco)
+	# De longe: a neblina rareia, a câmera enxerga até o fim do mapa e a sombra cobre o que se vê.
+	camera.near = maxf(.5, deus_dist * .01)
+	camera.far = maxf(400.0, deus_dist * 4.0 + 2000.0)
+	ambiente.fog_density = .0025 * clampf(40.0 / deus_dist, .02, 1.0)
+	var mar := clampf((deus_dist - 600.0) / 1400.0, 0.0, 1.0) * smoothstep(30.0, 60.0, deus_incl)
+	ambiente.background_color = CEU.lerp(MAR_AO_LONGE, mar)
+	ambiente.fog_sky_affect = 1.0 - mar
+	sol.directional_shadow_max_distance = clampf(deus_dist * 2.5, 75.0, 2500.0)
+	minimap.foco_livre = Vector2(deus_foco.x, deus_foco.z)
+	minimap.alcance_livre = deus_dist * tan(deg_to_rad(camera.fov) * .5) * 1.4
+
+## A altura do chão mais alto em p (tabuleiro, relevo), com um raio de cima contra a colisão do mapa.
+func _chao_alto(p: Vector2, senao: float) -> float:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, 2000.0, p.y), Vector3(p.x, -60.0, p.y), world.camada_mapa)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return float(hit.position.y) if not hit.is_empty() else senao
 
 func _setup_cursor() -> void:
 	aim_marker = MeshInstance3D.new()
@@ -403,7 +512,7 @@ func _update_cursor(aim: Vector2, dt: float) -> void:
 	aim_kick *= exp(-14.0 * dt)
 	aim_marker.position = Vector3(aim.x, 1.15, aim.y)
 	aim_marker.scale = Vector3.ONE * (1.0 + .7 * aim_kick)
-	aim_marker.visible = sim.state == "playing" and (sim.player.aiming or sim.player.melee)
+	aim_marker.visible = sim.state == "playing" and not deus and (sim.player.aiming or sim.player.melee)
 	if sim.player.reload > 0 and not sim.player.melee: aim_marker.rotation.y += dt * TAU * 1.2
 	else: aim_marker.rotation.y = lerp_angle(aim_marker.rotation.y, 0.0, 1.0 - exp(-18.0 * dt))
 
@@ -437,7 +546,7 @@ func _build_ui() -> void:
 	title.text = "RIO DE JANEIRO"
 	title.position = Vector2(24, 16)
 	var sub := _label(ui, 20, Color("e9e4d6"))
-	sub.text = "PROTÓTIPO  ·  QUARTEIRÕES DE TESTE"
+	sub.text = "PROTÓTIPO  ·  MAPA V3 (INFRAESTRUTURA)"
 	sub.position = Vector2(26, 46)
 	score_label = _label(ui, 22, Color("e9e4d6"))
 	score_label.position = Vector2(26, 70)
@@ -477,7 +586,7 @@ func _build_ui() -> void:
 	hint_label.offset_top = -34
 	hint_label.offset_bottom = -8
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_label.text = "WASD ANDAR   SHIFT CORRER   DIREITO MIRAR   ESQUERDO ATIRAR   R RECARREGAR   1-4 ARMAS   F KATANA   E CARRO   RODA ZOOM   G INVENCÍVEL   ESC PAUSA"
+	hint_label.text = HINT
 	prompt_label = _label(ui, 26, Color("f6d98b"))
 	prompt_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	prompt_label.offset_top = -80
@@ -514,12 +623,18 @@ func _update_ui(dt: float) -> void:
 	var alive := sim.enemies.filter(func(e): return e.alive).size()
 	score_label.text = "GANGUE %d/%d DE PÉ   ·   CIVIS ATINGIDOS %d" % [alive, sim.enemies.size(), sim.civilians_killed]
 	god_label.text = "INVENCÍVEL" if sim.god else ""
+	hint_label.text = HINT_DEUS if deus else HINT
+	if deus:
+		prompt_label.text = ""
+		god_label.text = ("INVENCÍVEL\n" if sim.god else "") + "MODO DEUS   ALTURA %d m   X %d   Z %d" % [roundi(camera.position.y - deus_foco.y), roundi(deus_foco.x), roundi(deus_foco.z)]
+		if sim.state == "paused": god_label.text += "   (JOGO PAUSADO)"
 	hurt_flash = maxf(0.0, hurt_flash - dt * 2.2)
 	var low := .12 if int(p.hp) <= 2 and p.alive else 0.0
 	vignette.color.a = maxf(hurt_flash * .35, low * (.6 + .4 * sin(Time.get_ticks_msec() * .008)))
 	if sim.state == "dead":
 		center_label.add_theme_color_override("font_color", Color("ff4a4a"))
 		center_label.text = "VOCÊ MORREU" + ("\n\n[ENTER] RENASCER" if death_time > 1.0 else "")
+	elif sim.state == "paused" and deus: center_label.text = ""
 	elif sim.state == "paused":
 		center_label.add_theme_color_override("font_color", Color("f6d98b"))
 		center_label.text = "PAUSADO\n\n[ESC] CONTINUAR"

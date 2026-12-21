@@ -1,8 +1,9 @@
 extends SceneTree
 ## godot --headless --path . --script res://tests/rollover_test.gd
 ## Curvas de 90°: cada modelo acelera até uma velocidade, vira o volante todo para a esquerda e segura
-## até completar 90° de giro. Mede a inclinação máxima (graus, 0 = nivelado) e se tombou.
-const Layout = preload("res://scripts/city/city_layout.gd")
+## até completar 90° de giro. Mede a inclinação máxima (graus, 0 = nivelado) e se tombou. Numa pista de testes plana
+## (uma caixa de 1,2 km criada pelo teste, 300 m acima do mapa): mede o carro, não o relevo nem o meio-fio.
+const PISTA := Vector3(1500.0, 300.0, 1000.0)   # o topo da pista de testes
 const SPEEDS := [8.0, 14.0, 20.0, 28.0]
 const MAX_TILT := 12.0       # graus: mais que isso numa curva normal é inclinação demais
 var city
@@ -35,9 +36,9 @@ func start_job() -> void:
 	var spec: Array = jobs[job]
 	car = city.cars.cars.filter(func(c): return c.kind == spec[0])[0]
 	var heading := Basis(Vector3.UP, PI / 2)
-	city.cars.teleport(car, Transform3D(heading, Vector3(Layout.spot("reta").x, .05, Layout.spot("reta").y)))
-	car.global_position = Vector3(Layout.spot("reta").x, .05, Layout.spot("reta").y)
-	city.sim.player.p = Layout.spot("reta") + Vector2(0, -1.9)
+	city.cars.teleport(car, Transform3D(heading, PISTA + Vector3(0, .05, 0)))
+	car.global_position = PISTA + Vector3(0, .05, 0)
+	city.sim.player.p = Vector2(PISTA.x, PISTA.z) + Vector2(0, -1.9)
 	city.cars.refresh()
 	if city.cars.driving: city.cars.leave(false)
 	city.cars.enter(car)
@@ -82,12 +83,18 @@ func _physics_process(_dt: float) -> bool:
 		if frames < 3: return false
 		city.set_physics_process(false)
 		Engine.time_scale = 4.0
-		city.world.get_node("Solids").free()   # open ground: a 90° turn at speed needs more room than a street
-		for i in city.cars.cars.size():   # every parked car out of the way: a frozen one is a wall
-			city.cars.teleport(city.cars.cars[i], Transform3D(Basis(), Vector3(500.0 + i * 8.0, .05, 500.0)))
-		for kind in ["hatch", "sedan", "cruiser", "van", "truck", "classic"]:
+		# A pista de testes: chão plano e largo (uma curva de 90° em velocidade precisa de mais espaço que uma rua).
+		var pista := StaticBody3D.new()
+		var forma := CollisionShape3D.new()
+		var caixa := BoxShape3D.new()
+		caixa.size = Vector3(1200.0, 2.0, 1200.0)
+		forma.shape = caixa
+		pista.add_child(forma)
+		city.add_child(pista)
+		pista.global_position = PISTA - Vector3(0, 1.0, 0)
+		for kind in ["hatch", "sedan", "cruiser", "wagon", "taxi", "police"]:
 			for s in SPEEDS: jobs.append([kind, s, false])
-		for kind in ["hatch", "truck", "classic"]:
+		for kind in ["hatch", "wagon", "taxi"]:
 			for s in [10.0, 18.0]: jobs.append([kind, s, true])   # handbrake: the tail steps out
 		start_job()
 		return false

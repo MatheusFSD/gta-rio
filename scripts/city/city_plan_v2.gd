@@ -1,8 +1,8 @@
 extends RefCounted
-## Planta-mestra v2 da ilha (3 x 2 km): a MESMA geografia da v1 (city_plan.gd, intacta para comparação) com
+## Planta-mestra v2 da ilha (3 x 2 km): a geografia (costa, serra, lagoa, trem, marcos) com
 ## uma rede viária única, gerada em hierarquia sobre um campo tensorial contínuo (ver scripts/city/planning).
-## Só a planta 2D: nada aqui é construído em 3D. tests/plan_mestre_v2.gd desenha os PNGs e
-## tests/plan_validation_v2.gd confere a rede.
+## Só a planta 2D: city_plan_v3.gd a saneia e scripts/city/mapa3d a constrói em 3D. tests/plan_mestre_v3.gd
+## desenha os PNGs e tests/plan_validation_v2.gd confere a rede e a reprodutibilidade.
 ## Metros; x cresce para leste, y (o z do jogo) para o sul; o norte é a baía. Origem no canto noroeste.
 const Geo = preload("res://scripts/city/planning/geo.gd")
 const Terreno = preload("res://scripts/city/planning/terrain.gd")
@@ -14,7 +14,7 @@ const Quadras = preload("res://scripts/city/planning/block_generator.gd")
 const SEMENTE := 1970
 const SIZE := Vector2(3000, 2000)
 
-# ------------------------------------------------------------------------------------ geografia (da v1)
+# ------------------------------------------------------------------------------------ geografia
 const ILHA := [[220, 420], [330, 250], [650, 190], [1000, 230], [1350, 170], [1560, 235], [1760, 250], [1900, 150], [2100, 130], [2230, 215], [2420, 190],
 	[2640, 300], [2740, 520], [2840, 700], [2800, 860], [2640, 900], [2540, 1000], [2560, 1130], [2680, 1220],
 	[2760, 1330], [2700, 1480], [2510, 1550], [2310, 1610], [2135, 1735], [1900, 1700], [1650, 1690], [1450, 1750],
@@ -52,7 +52,7 @@ const MARCOS := [
 const PADRAO := {"ang": 0.0, "comp": 120.0, "fundo": 50.0, "larg": 8.0, "ruido": 6.0, "desenc": .3, "col": 380.0, "dens": 1.0,
 	"maxlen": 600.0, "jitter": .15, "beco": 0.0, "wander": 0.0, "alinha_via": .5, "alinha_costa": .3, "alinha_relevo": .5,
 	"largos": 0.0, "vazios": 0.0, "ramo": 0.0, "banda": 90.0}
-## Limites próximos dos da v1; ajustes: a Favela do Morro fica na encosta sul do morro (entre Botafogo e
+## Limites dos bairros; ajustes: a Favela do Morro fica na encosta sul do morro (entre Botafogo e
 ## Copacabana) e a Vila ganhou núcleos rurais vizinhos (NUCLEOS).
 const BAIRROS := [
 	{"id": "favela_morro", "nome": "FAVELA DO MORRO", "cor": "b5825a", "label": [2300, 1350],

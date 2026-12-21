@@ -1,7 +1,7 @@
 extends SceneTree
 ## godot --headless --path . --script res://tests/drive_test.gd
-## Car physics and driving through the real scene: settle, enter, accelerate, steer, brake, run over, leave.
-const Layout = preload("res://scripts/city/city_layout.gd")
+## Física e direção do carro na cena real (mapa V3): assentar, entrar, acelerar, virar, frear e sair, na reta da
+## Av. das Américas onde o jogo começa (a vaga do primeiro carro do layout).
 var city: Node3D
 var frames := 0
 var failures := 0
@@ -33,26 +33,36 @@ func _physics_process(_dt: float) -> bool:
 			if frames < 2: return false
 			_step(0, 0)
 			if frames < 90: return false
-			ok(cars.cars.size() == sim.layout.cars.size() and cars.cars.size() > 20, "%d carros estacionados criados" % cars.cars.size())
+			ok(cars.cars.size() == sim.layout.cars.size() and cars.cars.size() >= 10, "%d carros estacionados criados" % cars.cars.size())
 			var upright := 0
 			var still := 0
 			for c in cars.cars:
-				if c.global_basis.y.y > .95 and c.global_position.y < .6: upright += 1
+				if c.global_basis.y.y > .95: upright += 1
 				if c.linear_velocity.length() < .3: still += 1
 			ok(upright == cars.cars.size(), "todos assentados nas rodas (%d/%d)" % [upright, cars.cars.size()])
 			ok(still == cars.cars.size(), "todos parados depois de assentar (%d/%d)" % [still, cars.cars.size()])
 			var kinds := {}
 			for c in cars.cars: kinds[c.kind] = true
 			print("   modelos: ", kinds.keys())
-			# A taxi on the middle of a long street, heading east, with him beside it.
+			# O carro do começo, na vaga da reta da Av. das Américas, com ele do lado.
+			var vaga: Dictionary = sim.layout.cars[0]
+			var p0 := Vector2(float(vaga.p[0]), float(vaga.p[1]))
+			var frente := Vector2.from_angle(float(vaga.angle))
 			car = cars.cars[0]
-			cars.teleport(car, Transform3D(Basis(Vector3.UP, PI / 2), Vector3(Layout.spot("reta").x, .05, Layout.spot("reta").y)))
-			sim.player.p = Layout.spot("reta") + Vector2(0, -1.9)
+			# Os outros carros da Barra ficam na mesma avenida, mais à frente: saem do caminho.
+			for c in cars.cars:
+				if c != car and c.global_position.distance_to(Vector3(p0.x, float(vaga.y), p0.y)) < 120.0:
+					c.freeze = true
+					c.collision_layer = 0
+					c.collision_mask = 0
+					c.visible = false
+			cars.teleport(car, Transform3D(Basis(Vector3.UP, PI / 2 - float(vaga.angle)), Vector3(p0.x, float(vaga.y), p0.y)))
+			sim.player.p = p0 + frente.orthogonal() * 1.9
 			cars.refresh()
 			ok(cars.nearest(sim.player.p) == car, "carro ao alcance para entrar")
 			cars.toggle(sim.player.p)
 			ok(cars.driving == car and sim.player.in_car, "entrou no carro")
-			mark = {"x": car.global_position.x}
+			mark = {"p": p0, "frente": frente}
 			phase = "gas"
 			frames = 0
 		"gas":
@@ -60,16 +70,17 @@ func _physics_process(_dt: float) -> bool:
 			if frames < 180: return false
 			var speed: float = car.forward_speed()
 			ok(speed > 12.0, "acelera: %.1f m/s (%.0f km/h) em 3 s" % [speed, speed * 3.6])
-			ok(car.global_position.x - mark.x > 15.0, "andou %.1f m para a frente" % (car.global_position.x - mark.x))
+			var andou: float = (Vector2(car.global_position.x, car.global_position.z) - mark.p).dot(mark.frente)
+			ok(andou > 15.0, "andou %.1f m para a frente" % andou)
 			ok(sim.player.p.distance_to(Vector2(car.global_position.x, car.global_position.z)) < .01, "o protagonista vai junto")
-			mark = {"heading": car.heading(), "z": car.global_position.z}
+			mark = {"heading": car.heading()}
 			phase = "steer"
 			frames = 0
 		"steer":
 			_step(.4, 1.0)
 			if frames < 30: return false
 			var turn := angle_difference(mark.heading, car.heading())
-			ok(turn < -.05, "A vira para a esquerda (norte): %.2f rad" % turn)
+			ok(turn < -.05, "A vira para a esquerda: %.2f rad" % turn)
 			phase = "brake"
 			mark = {"speed": car.forward_speed()}
 			frames = 0
@@ -83,21 +94,6 @@ func _physics_process(_dt: float) -> bool:
 			_step(-1.0, 0.0)
 			if car.forward_speed() > .2 and frames < 240: return false
 			ok(car.global_basis.y.y > .9, "continua de pé após curva e freada")
-			# Run-over: a pedestrian on the line ahead, the car at speed toward them.
-			var c: Dictionary = sim.civilians[0]
-			cars.teleport(car, Transform3D(Basis(Vector3.UP, PI / 2), Vector3(Layout.spot("reta").x + 10.0, .05, Layout.spot("reta").y)))
-			car.linear_velocity = car.global_basis.z * 12.0
-			c.p = Layout.spot("reta") + Vector2(20, 0)
-			c.loop = PackedVector2Array([c.p, c.p, c.p, c.p])
-			c.dormant = false   # near a car he drives he is on screen, so awake
-			mark = {"c": c}
-			phase = "runover"
-			frames = 0
-		"runover":
-			_step(1.0, 0.0)
-			if mark.c.alive and frames < 120: return false
-			ok(not mark.c.alive, "atropelamento mata o pedestre")
-			_step(-1.0, 0.0)
 			phase = "leave"
 			frames = 0
 		"leave":

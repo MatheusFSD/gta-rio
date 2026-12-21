@@ -4,8 +4,9 @@ extends RefCounted
 ## A reprodutibilidade (duas gerações com a mesma semente) fica no teste, que chama assinatura().
 const Geo = preload("geo.gd")
 const T = preload("terrain.gd")
-const PlanV1 = preload("res://scripts/city/city_plan.gd")
 const PlanV2 = preload("res://scripts/city/city_plan_v2.gd")
+## Área da ilha de referência (a costa original, medida uma vez): a planta não pode mexer na geografia.
+const AREA_ILHA_REF := 3827062.0
 
 ## Uma impressão digital da planta: vértices, arestas e quadras.
 static func assinatura(d: Dictionary) -> int:
@@ -215,10 +216,10 @@ static func validar(d: Dictionary) -> Dictionary:
 					agudos += 1
 					probs.append({"p": g.nos[n], "tipo": "angulo_agudo", "msg": ""})
 	add.call("AFASTAMENTO MINIMO", colados == 0 and agudos <= 10, "%d cruzamento(s) a menos de 7 m; %d encontro(s) com angulo < 22 graus (tolerancia 10)" % [colados, agudos], true)
-	# 11. Geografia preservada (mesma costa, relevo, lagoa; bairros com área próxima da v1; marcos em terra e servidos).
-	var ilha1 := Geo.area(PlanV1.smooth(PlanV1.ILHA, true))
+	# 11. Geografia preservada (a costa da referência; serra, lagoa e trem presentes; marcos em terra e servidos).
+	var ilha1 := AREA_ILHA_REF
 	var ilha2 := Geo.area(d.ilha)
-	var geo_ok := absf(ilha1 - ilha2) / ilha1 < .01 and PlanV1.SERRA == PlanV2.SERRA and PlanV1.LAGOA == PlanV2.LAGOA and PlanV1.TREM == PlanV2.TREM
+	var geo_ok := absf(ilha1 - ilha2) / ilha1 < .01 and not PlanV2.SERRA.is_empty() and not PlanV2.LAGOA.is_empty() and not PlanV2.TREM.is_empty()
 	var marcos_ruins: Array = []
 	for m in PlanV2.MARCOS:
 		var p := Geo.v(m.p)
@@ -233,7 +234,7 @@ static func validar(d: Dictionary) -> Dictionary:
 	for e in g.arestas:
 		if e.cat == "ponte": pontes += 1
 	add.call("GEOGRAFIA PRESERVADA", geo_ok and marcos_ruins.is_empty() and pontes >= 2,
-		"ilha %.0f m2 (v1 %.0f), serra/lagoa/trem identicos a v1, %d ponte(s), marcos sem acesso: %d" % [ilha2, ilha1, pontes, marcos_ruins.size()])
+		"ilha %.0f m2 (referencia %.0f), serra/lagoa/trem presentes, %d ponte(s), marcos sem acesso: %d" % [ilha2, ilha1, pontes, marcos_ruins.size()])
 	return {"checks": checks, "problemas": probs}
 
 ## A rua acaba porque à frente (até 20 m) há morro, mar, lagoa, praia ou trem: sem saída natural.

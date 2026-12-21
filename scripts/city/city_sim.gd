@@ -8,21 +8,13 @@ extends "res://scripts/core/simulation.gd"
 ##  - solids live in a spatial hash, so a collision or sight query looks at a handful of boxes, not all;
 ##  - whoever the game marks `dormant` (off screen, unaware) is skipped entirely: no move, no sight, no search;
 ##  - path searches are rationed: one per tick for the whole world, rarely repeated, never over MAX_PATH;
-##  - na ilha a grade de A* não cobre o mapa: é uma janela de JANELA m em volta do herói (ver _janela_montar).
+##  - no mapa grande a grade de A* não cobre o mapa: é uma janela de JANELA m em volta do herói (ver _janela_montar).
 ##
 ## Sólidos girados: um sólido do layout pode trazer "yaw" (radianos, como Basis(Vector3.UP, yaw) gira o desenho): o retângulo
 ## "r" girado em torno do próprio centro. Vira uma caixa orientada no formato das dos carros (c, half, right, fwd), e entra
 ## em blocked(), wall_hit(), surface_at() e na grade de A*; sólido sem "yaw" segue exatamente o caminho de sempre.
-const CityLayout = preload("res://scripts/city/city_layout.gd")
-const CityIlha = preload("res://scripts/city/city_ilha.gd")
+## O mapa é o V3 (scripts/city/mapa3d: a planta V3 em 3D, com relevo, vias com greide, pontes e túneis).
 const MapaV3 = preload("res://scripts/city/mapa3d/mapa_v3.gd")
-## Qual mapa o jogo carrega: o mapa V3 (a planta V3 em 3D: relevo, vias com greide, pontes e túneis; o padrão),
-## a ilha plana (etapas 2 e 3) ou o quarteirão antigo (880 x 610 m, que os testes antigos ainda usam). Sem mexer
-## em arquivo: variável de ambiente GTA_MAPA=ilha ou GTA_MAPA=antigo.
-const MAPA_V3 := "v3"
-const MAPA_ILHA := "ilha"
-const MAPA_ANTIGO := "antigo"
-const MAPA_PADRAO := MAPA_V3
 const HP_MAX := 6
 const HP_REGEN_DELAY := 6.0     # seconds without a hit before health starts coming back
 const HP_REGEN_EVERY := 2.0     # one point every this many seconds after that
@@ -37,7 +29,7 @@ const REPATH_FAR_AT := 30.0
 const HASH := 8.0               # spatial hash cell, metres
 const HASH_PAD := 1.0           # each solid also registers this far around itself, so a body's radius never leaves its cell
 const NO_RECTS: Array = []
-const JANELA := 224.0           # m: o lado da grade de A* em volta do herói (só na ilha; layout "grade": "janela"). 256 m custava ~5,5 ms só no grid.update()
+const JANELA := 224.0           # m: o lado da grade de A* em volta do herói (mapa grande; layout "grade": "janela"). 256 m custava ~5,5 ms só no grid.update()
 const JANELA_FOLGA := 56.0      # m: quanto o herói se afasta do centro da janela antes de ela ser refeita (sobram 56 m até a borda)
 const MARGEM_GRADE := RADIUS + .09   # um sólido inchado disto enche as células de A* (o corpo cabe no centro da célula livre)
 var noise_at := Vector2.ZERO
@@ -171,7 +163,7 @@ func surface_at(p: Vector2) -> Dictionary:
 		if in_car(o, p, .03): return {"surface": SURFACES.get(String(o.type), "stone"), "rect": o.bb, "h": float(o.h)}
 	return super.surface_at(p)   # (pula os girados: ver Simulation.surface_at)
 
-## A search across the whole map is a frame's worth of work: past MAX_PATH it is not started. Na ilha, só há grade na
+## A search across the whole map is a frame's worth of work: past MAX_PATH it is not started. No mapa grande, só há grade na
 ## janela do herói: fora dela (os dois pontos precisam estar dentro) o resultado é vazio, sem erro.
 func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if a.distance_to(b) > MAX_PATH: return PackedVector2Array()
@@ -183,17 +175,9 @@ func repath_delay(e: Dictionary) -> float:
 	var far := clampf((e.p as Vector2).distance_to(player.p) / REPATH_FAR_AT, 0.0, 1.0)
 	return lerpf(REPATH_NEAR, REPATH_FAR, far) + float(int(e.id) % 4) * .15   # staggered, so they do not queue up together
 
-## O mapa em uso: o padrão, ou o da variável de ambiente GTA_MAPA.
-static func mapa() -> String:
-	var env := OS.get_environment("GTA_MAPA")
-	return env if env in [MAPA_V3, MAPA_ILHA, MAPA_ANTIGO] else MAPA_PADRAO
-
 func load_level(index: int) -> void:
 	level = index
-	match mapa():
-		MAPA_V3: layout = MapaV3.layout()
-		MAPA_ILHA: layout = CityIlha.build()
-		_: layout = CityLayout.build()
+	layout = MapaV3.layout()
 	bounds = rect(layout.bounds)
 	exit_rect = rect(layout.exit)
 	solids.clear()
@@ -264,8 +248,7 @@ func _encher_giro(o: Dictionary) -> void:
 	for i in range(0, c.size(), 4): grid.fill_solid_region(Rect2i(c[i], c[i + 1], c[i + 2], c[i + 3]), true)
 
 # ------------------------------------------------------------------------------------ a janela de A*
-## Na ilha (3 x 2 km) uma grade de 0,8 m sobre o mapa todo seriam 9,4 milhões de células e ~835 MB (medido; a do mapa antigo,
-## 75 MB). A grade é só um quadrado de JANELA m em volta do herói, nas mesmas células de sempre (múltiplos de CELL), enchido
+## No mapa de ~3 x 2 km uma grade de 0,8 m sobre o mapa todo seriam 9,4 milhões de células e ~835 MB (medido). A grade é só um quadrado de JANELA m em volta do herói, nas mesmas células de sempre (múltiplos de CELL), enchido
 ## a partir da grade espacial dos sólidos. Ela é refeita quando o herói passa de JANELA_FOLGA m do centro, e nunca por quadro:
 ## a pé são uns 30 s de caminhada entre duas montagens. path() com um ponto fora da janela devolve vazio.
 ## Quem está longe do herói não procura caminho: a gangue só procura a menos de MAX_PATH m do seu destino (que é o herói, ou o

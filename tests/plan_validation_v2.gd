@@ -1,12 +1,10 @@
 extends SceneTree
 ## godot --headless --path . --script res://tests/plan_validation_v2.gd   (~30 s)
 ## Valida a planta v2 (scripts/city/planning/plan_validator.gd), confere a reprodutibilidade (mesma semente,
-## mesma planta; outra semente, outra planta) e mede a rede da v1 com as mesmas régua para comparar.
+## mesma planta; outra semente, outra planta).
 ## Escreve .qa/validacao_v2.txt. Sai com código 1 se alguma verificação (não aviso) falhar.
 const Plan = preload("res://scripts/city/city_plan_v2.gd")
-const PlanV1 = preload("res://scripts/city/city_plan.gd")
 const Validador = preload("res://scripts/city/planning/plan_validator.gd")
-const Grafo = preload("res://scripts/city/planning/road_graph.gd")
 const Geo = preload("res://scripts/city/planning/geo.gd")
 
 var saida: Array = []
@@ -52,7 +50,6 @@ func _initialize() -> void:
 	_p("  pontas soltas junto a fronteira de bairro (25 m): %d de %d (a maioria intencional: favela, periferia, pe de morro)" % [pf[1], pf[0]])
 	_p("  reparos do grafo: " + str(a.reparo))
 	_p("  travessias do trem/Av. Brasil: %d (viadutos e passagens de nivel)" % a.travessias.size())
-	_v1()
 	var falhou := not repro
 	for c in rel.checks:
 		if not c.ok and not c.aviso: falhou = true
@@ -67,28 +64,9 @@ func _soma(d: Dictionary) -> float:
 	for k in d: s += d[k]
 	return s
 
-## A v1 medida com a mesma régua: as ruas locais de cada bairro + as vias, num grafo só.
-func _v1() -> void:
-	var ilha := PlanV1.smooth(PlanV1.ILHA, true)
-	var linhas: Array = []
-	for r in PlanV1.malha(ilha).ruas: linhas.append({"pts": r.pts, "cat": "local", "larg": r.larg, "via": r.id})
-	for v in PlanV1.VIAS:
-		var cat: String = v.tipo
-		if cat == "terra": cat = "terra"
-		linhas.append({"pts": PlanV1.smooth(v.pts), "cat": cat, "larg": PlanV1.LARGURA[v.tipo], "nivel": 1 if v.tipo == "ponte" else (-1 if v.tipo == "tunel" else 0), "snap": 3.0})
-	var g := Grafo.new()
-	g.construir(linhas)
-	var comp: Dictionary = g.componentes()
-	var pf := _pontas(g, PlanV1.BAIRROS)
-	var pontas: int = pf[0]
-	var na_fronteira: int = pf[1]
-	var sobre: Array = g.sobreposicoes()
-	_p("rede v1 (mesma regua): %d componente(s), %.1f%% no principal; %d pontas soltas (%d junto a fronteira de bairro); %d sobreposicoes; %d m" % [
-		comp.metros.size(), 100.0 * comp.metros[comp.principal] / maxf(1.0, _soma_arr(comp.metros)), pontas, na_fronteira, sobre.size(), int(_soma_arr(comp.metros))])
-
 ## [pontas soltas, pontas a menos de 25 m de uma fronteira de bairro]
 func _pontas(g, bairros: Array) -> Array:
-	var polys: Array = bairros.map(func(b): return PlanV1.poly(b.pts))
+	var polys: Array = bairros.map(func(b): return Geo.poly(b.pts))
 	var pontas := 0
 	var na_fronteira := 0
 	for n in g.nos.size():
@@ -104,8 +82,3 @@ func _pontas(g, bairros: Array) -> Array:
 				na_fronteira += 1
 				break
 	return [pontas, na_fronteira]
-
-func _soma_arr(a: Array) -> float:
-	var s := 0.0
-	for x: float in a: s += x
-	return s
